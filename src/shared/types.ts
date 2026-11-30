@@ -30,6 +30,8 @@ export interface Campaign {
   themeMode: ThemeMode;
   /** Manual accent colour (#rrggbb), used when themeMode is 'custom'. */
   themeColor: string | null;
+  /** Realm-name lettering (REALM_FONTS id); null = chosen automatically from era and culture. */
+  titleFont: string | null;
 }
 
 export type ThemeMode = 'country' | 'custom' | 'classic';
@@ -60,6 +62,7 @@ export type CampaignPatch = Partial<
     | 'autoScan'
     | 'themeMode'
     | 'themeColor'
+    | 'titleFont'
     | 'currentGame'
   >
 >;

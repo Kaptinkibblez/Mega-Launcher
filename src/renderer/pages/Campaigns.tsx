@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { GAMES, eraLabel } from '../../shared/games';
 import type { Campaign, HeraldryInfo, ModsByGame, ThemeMode } from '../../shared/types';
 import { CLASSIC_ACCENT } from '../lib/theme';
+import { CULTURE_LABEL, pickRealmFont, REALM_FONTS, type RealmFont } from '../../shared/realmFonts';
 import { call } from '../lib/api';
 import { useUnsavedChanges } from '../lib/unsaved';
 import { timeAgo } from '../lib/format';
@@ -28,7 +29,7 @@ export function Campaigns({
 }) {
   const toast = useToast();
   const active = campaigns.find((c) => c.id === activeId) ?? null;
-  const [form, setForm] = useState<{ name: string; countryName: string; countryTag: string; emblemPath: string; notes: string; syncIdentity: boolean; autoScan: boolean; themeMode: ThemeMode; themeColor: string; mods: ModsByGame } | null>(null);
+  const [form, setForm] = useState<{ name: string; countryName: string; countryTag: string; emblemPath: string; notes: string; syncIdentity: boolean; autoScan: boolean; themeMode: ThemeMode; themeColor: string; titleFont: string | null; mods: ModsByGame } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Campaign | null>(null);
 
   useEffect(() => {
@@ -41,6 +42,7 @@ export function Campaigns({
       notes: active.notes,
       syncIdentity: active.syncIdentity,
       themeMode: active.themeMode,
+      titleFont: active.titleFont,
       themeColor: active.themeColor ?? heraldry?.color ?? CLASSIC_ACCENT,
       autoScan: active.autoScan,
       mods: active.mods,
@@ -58,6 +60,7 @@ export function Campaigns({
       form.syncIdentity !== active.syncIdentity ||
       form.autoScan !== active.autoScan ||
       form.themeMode !== active.themeMode ||
+      form.titleFont !== active.titleFont ||
       (form.themeMode === 'custom' && form.themeColor !== (active.themeColor ?? '')) ||
       JSON.stringify(form.mods) !== JSON.stringify(active.mods));
   useUnsavedChanges('campaign-editor', dirty);
@@ -145,6 +148,48 @@ export function Campaigns({
               <input type="checkbox" checked={form.autoScan} onChange={(e) => setForm({ ...form, autoScan: e.target.checked })} className="accent-brass-500" />
               Automatically scan new saves while the command center is open
             </label>
+            <div>
+              <label className="label">Realm name lettering</label>
+              {(() => {
+                const auto = pickRealmFont(active.currentGame, form.countryTag, form.countryName);
+                const sample = form.countryName || 'Unnamed Realm';
+                const cards: { id: string | null; font: RealmFont; title: string; sub: string }[] = [
+                  { id: null, font: auto.font, title: 'Automatic', sub: `${auto.font.label} · ${CULTURE_LABEL[auto.culture]}, ${GAMES[active.currentGame].era}` },
+                  ...Object.values(REALM_FONTS).map((f) => ({ id: f.id, font: f, title: f.label, sub: f.note })),
+                ];
+                return (
+                  <div className="grid max-h-[340px] grid-cols-3 gap-2 overflow-y-auto pr-1">
+                    {cards.map((c) => (
+                      <button
+                        key={c.id ?? 'auto'}
+                        type="button"
+                        onClick={() => setForm({ ...form, titleFont: c.id })}
+                        className={`rounded-lg border p-3 text-left transition ${
+                          form.titleFont === c.id ? 'border-brass-500 bg-ink-800 shadow-glow' : 'border-ink-700 hover:border-ink-500'
+                        }`}
+                      >
+                        <span
+                          className="block truncate text-slate-50"
+                          style={{
+                            fontFamily: c.font.family,
+                            fontWeight: c.font.weight,
+                            letterSpacing: c.font.letterSpacing,
+                            textTransform: c.font.textTransform,
+                            fontSize: Math.round(24 * c.font.scale),
+                            lineHeight: 1.25,
+                          }}
+                        >
+                          {sample}
+                        </span>
+                        <span className="mt-1 block text-xs text-slate-300">{c.title}</span>
+                        <span className="block truncate text-[11px] text-slate-500">{c.sub}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+              <div className="hint">Automatic picks period lettering for the current era and the realm’s culture, and changes as the campaign moves on.</div>
+            </div>
             <div>
               <label className="label">Launcher theme</label>
               <div className="grid grid-cols-3 gap-2">

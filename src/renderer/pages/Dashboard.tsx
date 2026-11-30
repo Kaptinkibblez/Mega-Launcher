@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GAMES, eraLabel, nextGame } from '../../shared/games';
 import type { ActivityEntry, Campaign, CheckItem, HeraldryInfo, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
 import { HouseSeal, RealmEmblem } from '../components/Heraldry';
+import { RealmName } from '../components/RealmName';
+import { pickRealmFont } from '../../shared/realmFonts';
 import { call, on } from '../lib/api';
 import { basename, formatBytes, tildify, timeAgo } from '../lib/format';
 import { ChainProgress } from '../components/ChainProgress';
@@ -228,6 +230,7 @@ export function Dashboard({
   }, []);
 
   const stats = snapshot?.stats ?? null;
+  const realmFont = pickRealmFont(campaign.currentGame, campaign.countryTag, campaign.countryName, campaign.titleFont);
   const status = STATUS_LABEL[campaign.status];
   const ready = campaign.status === 'ready_to_convert';
 
@@ -266,13 +269,7 @@ export function Dashboard({
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold uppercase tracking-[0.32em] text-brass-400">{eraLabel(campaign.currentGame)}</div>
-            <h1
-              className="glow-text mt-1 line-clamp-2 font-display font-semibold leading-[1.05] tracking-wide text-slate-50"
-              style={{ fontSize: (campaign.countryName || '').length > 22 ? 40 : (campaign.countryName || '').length > 14 ? 50 : 64 }}
-              title={campaign.countryName}
-            >
-              {campaign.countryName || 'Unnamed Realm'}
-            </h1>
+            <RealmName name={campaign.countryName || 'Unnamed Realm'} font={realmFont.font} />
             <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm text-slate-400">
               {campaign.countryTag && <span className="chip text-sm text-brass-200">{campaign.countryTag}</span>}
               <span className={`chip ${status.cls}`}>{status.text}</span>

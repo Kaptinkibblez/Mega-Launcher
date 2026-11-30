@@ -1,0 +1,33 @@
+// Bundled realm-name faces (SIL Open Font License, via @fontsource). Latin + Latin Extended
+// where the family has it, so names like "Rzeczpospolita" or "Þjóðveldi" render properly.
+import '@fontsource/unifrakturmaguntia/latin-400.css';
+import '@fontsource/unifrakturcook/latin-700.css';
+import '@fontsource/uncial-antiqua/latin-400.css';
+import '@fontsource/uncial-antiqua/latin-ext-400.css';
+import '@fontsource/cinzel-decorative/latin-700.css';
+import '@fontsource/cinzel-decorative/latin-ext-700.css';
+import '@fontsource/medievalsharp/latin-400.css';
+import '@fontsource/medievalsharp/latin-ext-400.css';
+import '@fontsource/aref-ruqaa/latin-700.css';
+import '@fontsource/aref-ruqaa/latin-ext-700.css';
+import '@fontsource/ruslan-display/latin-400.css';
+import '@fontsource/ruslan-display/latin-ext-400.css';
+import '@fontsource/im-fell-english/latin-400.css';
+import '@fontsource/cormorant-garamond/latin-600.css';
+import '@fontsource/cormorant-garamond/latin-ext-600.css';
+import '@fontsource/playfair-display/latin-700.css';
+import '@fontsource/playfair-display/latin-ext-700.css';
+import '@fontsource/abril-fatface/latin-400.css';
+import '@fontsource/abril-fatface/latin-ext-400.css';
+import '@fontsource/rye/latin-400.css';
+import '@fontsource/rye/latin-ext-400.css';
+import '@fontsource/bebas-neue/latin-400.css';
+import '@fontsource/bebas-neue/latin-ext-400.css';
+import '@fontsource/russo-one/latin-400.css';
+import '@fontsource/russo-one/latin-ext-400.css';
+import '@fontsource/saira-stencil-one/latin-400.css';
+import '@fontsource/saira-stencil-one/latin-ext-400.css';
+import '@fontsource/poiret-one/latin-400.css';
+import '@fontsource/poiret-one/latin-ext-400.css';
+import '@fontsource/oswald/latin-600.css';
+import '@fontsource/oswald/latin-ext-600.css';

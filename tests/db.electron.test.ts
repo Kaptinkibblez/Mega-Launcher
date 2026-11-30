@@ -17,7 +17,7 @@ describe('MegaDb', () => {
   it('migrates, seeds game rows and round-trips campaigns', () => {
     const dir = tmp();
     const db = new MegaDb(path.join(dir, 'x.db'));
-    expect(db.schemaVersion).toBe(4);
+    expect(db.schemaVersion).toBe(MIGRATIONS.length);
     expect(db.listGamePaths().map((g) => g.game)).toEqual(['ck3', 'eu4', 'vic3', 'hoi4']);
     const c = db.createCampaign({
       name: 'Nordic Ascendancy',
@@ -49,6 +49,9 @@ describe('MegaDb', () => {
     expect(db.updateCampaign(c.id, { themeMode: 'custom', themeColor: '#1A426F' }).themeColor).toBe('#1a426f');
     expect(() => db.updateCampaign(c.id, { themeColor: 'blue' })).toThrow(/#1a426f/);
     expect(() => db.updateCampaign(c.id, { themeMode: 'neon' as never })).toThrow();
+    expect(db.updateCampaign(c.id, { titleFont: 'uncial' }).titleFont).toBe('uncial');
+    expect(db.updateCampaign(c.id, { titleFont: null }).titleFont).toBeNull();
+    expect(() => db.updateCampaign(c.id, { titleFont: 'comic-sans' })).toThrow(/Unknown font/);
     db.close();
   });
 

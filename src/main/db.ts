@@ -2,6 +2,7 @@ import BetterSqlite3 from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GAME_IDS, isGameId, type GameId } from '../shared/games';
+import { REALM_FONTS } from '../shared/realmFonts';
 import type {
   ActivityEntry,
   BackupInfo,
@@ -131,6 +132,8 @@ export const MIGRATIONS: string[] = [
    );
    ALTER TABLE game_paths ADD COLUMN converter_id INTEGER REFERENCES converters(id) ON DELETE SET NULL;
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // v5 — per-campaign realm-name lettering override
+  `ALTER TABLE campaigns ADD COLUMN title_font TEXT;`,
 ];
 
 const THEME_MODES: ThemeMode[] = ['country', 'custom', 'classic'];
@@ -189,6 +192,7 @@ function rowToCampaign(r: Row): Campaign {
     autoScan: !!r.auto_scan,
     themeMode: THEME_MODES.includes(r.theme_mode) ? r.theme_mode : 'country',
     themeColor: typeof r.theme_color === 'string' && HEX_COLOR.test(r.theme_color) ? r.theme_color.toLowerCase() : null,
+    titleFont: typeof r.title_font === 'string' && REALM_FONTS[r.title_font] ? r.title_font : null,
   };
 }
 
@@ -458,6 +462,10 @@ export class MegaDb {
       if (!THEME_MODES.includes(patch.themeMode)) throw new UserError(`Unknown theme mode ${patch.themeMode}`);
       next.themeMode = patch.themeMode;
     }
+    if (patch.titleFont !== undefined) {
+      if (patch.titleFont !== null && !REALM_FONTS[patch.titleFont]) throw new UserError(`Unknown font ${patch.titleFont}`);
+      next.titleFont = patch.titleFont;
+    }
     if (patch.themeColor !== undefined) {
       if (patch.themeColor !== null && !HEX_COLOR.test(patch.themeColor)) throw new UserError('Theme colour must look like #1a426f.');
       next.themeColor = patch.themeColor ? patch.themeColor.toLowerCase() : null;
@@ -474,7 +482,7 @@ export class MegaDb {
       .prepare(
         `UPDATE campaigns SET name=@name, country_name=@countryName, country_tag=@countryTag,
            emblem_path=@emblemPath, mods_json=@mods, current_save_path=@save, notes=@notes,
-           sync_identity=@sync, auto_scan=@autoScan, theme_mode=@themeMode, theme_color=@themeColor, status=@status, current_game=@game, updated_at=@ts
+           sync_identity=@sync, auto_scan=@autoScan, theme_mode=@themeMode, theme_color=@themeColor, title_font=@titleFont, status=@status, current_game=@game, updated_at=@ts
          WHERE id=@id`,
       )
       .run({
@@ -490,6 +498,7 @@ export class MegaDb {
         autoScan: next.autoScan ? 1 : 0,
         themeMode: next.themeMode,
         themeColor: next.themeColor,
+        titleFont: next.titleFont,
         status: next.status,
         game: next.currentGame,
         ts: now(),

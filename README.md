@@ -308,6 +308,18 @@ The command center dresses itself in your realm's heraldry:
   with lightness and saturation adjusted so dark or grey colours stay readable.
 - A faded crest watermark and colour wash sit behind the country name, and crests appear in the sidebar and on every timeline era.
 - After a conversion, the realm keeps its previous colours until the new game's first save provides new ones.
+- The realm's **name is set in period lettering** for its era and culture, picked from the country tag, CK3 title key or name:
+
+  | Era | Examples |
+  | --- | --- |
+  | Medieval (CK3) | textura blackletter (Nordic, Germanic, English), insular uncial (Gaelic), Roman capitals (Italy, Byzantium), Ruqʿah (Islamic world), Old Slavonic (Rus), chancery hand (others) |
+  | Early Modern (EU4) | Fraktur (German lands, Scandinavia), Fell types (England, Low Countries), Garamond (France, Italy, Iberia) |
+  | Industrial (Vic3) | Didone (most of Europe), fat face (Italy, Iberia, Latin America), frontier wood type (USA), Fraktur (Germany) |
+  | World War (HOI4) | poster grotesque (default, USA), constructivist (USSR), art deco (France, Italy), stencil (Germany, Asia), dispatch gothic (Britain, Nordics) |
+
+  The name is fitted to the available width, and the lettering changes as the campaign moves between eras. Override it per campaign
+  under **Campaigns → Realm name lettering**. All faces are bundled (SIL Open Font License, via `@fontsource`), so nothing loads
+  from the network.
 - Per campaign (**Campaigns → Launcher theme**) you can choose **Realm colours** (default), a **Custom colour**, or **Classic brass**.
 
 Coats of arms are composited from the game's own textures (`gfx/coat_of_arms/…`, DDS: DXT1/DXT3/DXT5 or uncompressed).
@@ -321,7 +333,7 @@ content is read from the install's `game/` folder.
 
 | Table | Columns |
 | --- | --- |
-| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity, auto_scan, theme_mode, theme_color |
+| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity, auto_scan, theme_mode, theme_color, title_font |
 | `save_snapshots` | id, campaign_id, game, save_path, stats_json, timestamp |
 | `game_paths` | game, install_path, save_dir, user_dir, launch_command, write_mod_load, touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output |
 | `timeline` | one row per era: game, status, start/end, identity, final save and final stats |
@@ -336,7 +348,7 @@ A database written by a newer build is refused rather than downgraded. WAL mode 
 
 ```
 src/
-  shared/        games.ts (chain metadata), types.ts, ipc.ts (typed channel contract)
+  shared/        games.ts (chain metadata), types.ts, ipc.ts (typed channel contract), realmFonts.ts (era × culture lettering)
   main/          Electron main process
     main.ts        window, single-instance lock, lifecycle
     db.ts          better-sqlite3 schema, migrations, repository
