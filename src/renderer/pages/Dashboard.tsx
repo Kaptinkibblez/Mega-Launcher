@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GAMES, eraLabel, nextGame } from '../../shared/games';
-import type { ActivityEntry, Campaign, CheckItem, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
+import type { ActivityEntry, Campaign, CheckItem, HeraldryInfo, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
+import { HouseSeal, RealmEmblem } from '../components/Heraldry';
 import { call, on } from '../lib/api';
 import { basename, formatBytes, tildify, timeAgo } from '../lib/format';
 import { ChainProgress } from '../components/ChainProgress';
@@ -33,9 +34,11 @@ export function Dashboard({
   home,
   onChanged,
   onNavigate,
+  heraldry,
 }: {
   campaign: Campaign;
   home: string;
+  heraldry: HeraldryInfo | null;
   onChanged: () => void;
   onNavigate: (v: 'history' | 'settings') => void;
 }) {
@@ -200,23 +203,42 @@ export function Dashboard({
     <div className="space-y-5">
       {/* ---------- hero ---------- */}
       <section className="panel relative overflow-hidden px-8 py-7">
+        {/* realm colour wash + giant faded crest watermark */}
         <div
-          className="pointer-events-none absolute inset-y-0 right-0 w-2/3 opacity-[0.12]"
-          style={{ background: `radial-gradient(600px 300px at 80% 30%, ${game.accent}, transparent 70%)` }}
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: `radial-gradient(700px 340px at 85% 20%, rgb(var(--realm-1) / 0.22), transparent 70%), radial-gradient(500px 260px at 0% 100%, rgb(var(--realm-2) / 0.10), transparent 70%)`,
+          }}
         />
-        <div className="relative flex items-start gap-7">
-          <div className="flex h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brass-700/60 bg-ink-950 shadow-glow">
-            {emblem ? (
-              <img src={emblem} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <span className="font-display text-5xl text-brass-500/70">
-                {(campaign.countryName || campaign.name).slice(0, 1).toUpperCase()}
-              </span>
+        {(heraldry?.coa?.image || heraldry?.flag || emblem) && (
+          <img
+            src={emblem ?? heraldry?.coa?.image ?? heraldry?.flag ?? undefined}
+            alt=""
+            className="pointer-events-none absolute -right-16 -top-24 h-[460px] w-[460px] rotate-[-8deg] object-contain opacity-[0.07] blur-[1px] saturate-50"
+          />
+        )}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brass-400/60 to-transparent" />
+        <div className="relative flex items-start gap-9">
+          <div className="relative shrink-0">
+            <RealmEmblem
+              heraldry={heraldry}
+              custom={emblem}
+              fallbackLetter={(campaign.countryName || campaign.name).slice(0, 1).toUpperCase()}
+              size={144}
+            />
+            {heraldry?.houseCoa && (
+              <div className="absolute -bottom-6 -right-5">
+                <HouseSeal coa={heraldry.houseCoa} size={64} />
+              </div>
             )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold uppercase tracking-[0.32em] text-brass-400">{eraLabel(campaign.currentGame)}</div>
-            <h1 className="glow-text mt-1 truncate font-display text-[64px] font-semibold leading-[1.05] tracking-wide text-slate-50">
+            <h1
+              className="glow-text mt-1 line-clamp-2 font-display font-semibold leading-[1.05] tracking-wide text-slate-50"
+              style={{ fontSize: (campaign.countryName || '').length > 22 ? 40 : (campaign.countryName || '').length > 14 ? 50 : 64 }}
+              title={campaign.countryName}
+            >
               {campaign.countryName || 'Unnamed Realm'}
             </h1>
             <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm text-slate-400">
@@ -227,7 +249,19 @@ export function Dashboard({
                   <span className="text-slate-500">Date</span> {stats.date}
                 </span>
               )}
-              {stats?.playerName && <span className="chip">{stats.playerName}</span>}
+              {stats?.playerName && (
+                <span className="chip">
+                  {stats.playerName}
+                  {heraldry?.houseName && <span className="text-slate-500"> of House {heraldry.houseName}</span>}
+                </span>
+              )}
+              {heraldry?.color && campaign.themeMode === 'country' && (
+                <span className="chip" title={`Theme follows the realm colour (from ${heraldry.colorSource})`}>
+                  <span className="h-2.5 w-2.5 rounded-full ring-1 ring-white/20" style={{ background: heraldry.color }} />
+                  {heraldry.color2 && <span className="-ml-2 h-2.5 w-2.5 rounded-full ring-1 ring-white/20" style={{ background: heraldry.color2 }} />}
+                  Realm colours
+                </span>
+              )}
               <span className="text-slate-500">· {campaign.name}</span>
             </div>
           </div>
@@ -416,7 +450,7 @@ export function Dashboard({
                 Full history →
               </button>
             </div>
-            <Timeline entries={timeline} compact />
+            <Timeline entries={timeline} compact activeIdentity={stats?.identity ?? null} />
           </div>
           <div className="panel p-5">
             <h3 className="panel-title mb-3">Recent activity</h3>

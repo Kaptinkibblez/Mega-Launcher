@@ -55,6 +55,7 @@ export function scanSaveSync(savePath: string, gameHint?: GameId): SaveStats {
     gameVersion: ex.gameVersion,
     kpis: ex.kpis,
     extra: ex.extra,
+    identity: ex.identity && Object.keys(ex.identity).length ? ex.identity : undefined,
   });
   base.warnings.push(...ex.warnings);
 

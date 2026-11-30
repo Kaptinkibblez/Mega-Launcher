@@ -15,6 +15,7 @@ import type {
   ModsByGame,
   SaveSnapshot,
   SaveStats,
+  ThemeMode,
   TimelineEntry,
 } from '../shared/types';
 import { UserError } from './errors';
@@ -109,13 +110,25 @@ const MIGRATIONS: string[] = [
   `,
   // v2 — opt-in automatic scanning of new saves
   `ALTER TABLE campaigns ADD COLUMN auto_scan INTEGER NOT NULL DEFAULT 0;`,
+  // v3 — launcher theme follows the campaign's country colours
+  `ALTER TABLE campaigns ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'country';
+   ALTER TABLE campaigns ADD COLUMN theme_color TEXT;`,
 ];
+
+const THEME_MODES: ThemeMode[] = ['country', 'custom', 'classic'];
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 const BACKUP_KEEP = 10;
 
 const CAMPAIGN_STATUSES: CampaignStatus[] = ['active', 'ready_to_convert', 'awaiting_save', 'concluded'];
 
 const now = () => new Date().toISOString();
+
+/** Country tags are upper-case (SWE, GER); CK3 title keys (k_denmark) keep their case. */
+export function normalizeTag(tag: string | undefined | null): string {
+  const t = (tag ?? '').trim();
+  return /^[ekdcbh]_/i.test(t) ? t.toLowerCase() : t.toUpperCase();
+}
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -156,6 +169,8 @@ function rowToCampaign(r: Row): Campaign {
     notes: r.notes ?? '',
     syncIdentity: !!r.sync_identity,
     autoScan: !!r.auto_scan,
+    themeMode: THEME_MODES.includes(r.theme_mode) ? r.theme_mode : 'country',
+    themeColor: typeof r.theme_color === 'string' && HEX_COLOR.test(r.theme_color) ? r.theme_color.toLowerCase() : null,
   };
 }
 
@@ -368,7 +383,7 @@ export class MegaDb {
           name,
           game: input.startingGame,
           countryName: input.countryName?.trim() ?? '',
-          countryTag: (input.countryTag ?? '').trim().toUpperCase(),
+          countryTag: normalizeTag(input.countryTag),
           ts,
           emblem: input.emblemPath || null,
           mods: JSON.stringify(sanitizeMods(input.mods ?? {})),
@@ -381,7 +396,7 @@ export class MegaDb {
           `INSERT INTO timeline (campaign_id, game, status, started_at, country_name, country_tag)
            VALUES (?, ?, 'active', ?, ?, ?)`,
         )
-        .run(id, input.startingGame, ts, input.countryName?.trim() ?? '', (input.countryTag ?? '').trim().toUpperCase());
+        .run(id, input.startingGame, ts, input.countryName?.trim() ?? '', normalizeTag(input.countryTag));
       this.addActivity(id, 'create', `Mega-campaign founded in ${input.startingGame.toUpperCase()}`);
       return id;
     });
@@ -396,13 +411,21 @@ export class MegaDb {
       next.name = patch.name.trim();
     }
     if (patch.countryName !== undefined) next.countryName = patch.countryName.trim();
-    if (patch.countryTag !== undefined) next.countryTag = patch.countryTag.trim().toUpperCase();
+    if (patch.countryTag !== undefined) next.countryTag = normalizeTag(patch.countryTag);
     if (patch.emblemPath !== undefined) next.emblemPath = patch.emblemPath || null;
     if (patch.mods !== undefined) next.mods = sanitizeMods(patch.mods);
     if (patch.currentSavePath !== undefined) next.currentSavePath = patch.currentSavePath || null;
     if (patch.notes !== undefined) next.notes = patch.notes;
     if (patch.syncIdentity !== undefined) next.syncIdentity = !!patch.syncIdentity;
     if (patch.autoScan !== undefined) next.autoScan = !!patch.autoScan;
+    if (patch.themeMode !== undefined) {
+      if (!THEME_MODES.includes(patch.themeMode)) throw new UserError(`Unknown theme mode ${patch.themeMode}`);
+      next.themeMode = patch.themeMode;
+    }
+    if (patch.themeColor !== undefined) {
+      if (patch.themeColor !== null && !HEX_COLOR.test(patch.themeColor)) throw new UserError('Theme colour must look like #1a426f.');
+      next.themeColor = patch.themeColor ? patch.themeColor.toLowerCase() : null;
+    }
     if (patch.status !== undefined) {
       if (!CAMPAIGN_STATUSES.includes(patch.status)) throw new UserError(`Unknown status ${patch.status}`);
       next.status = patch.status;
@@ -415,7 +438,7 @@ export class MegaDb {
       .prepare(
         `UPDATE campaigns SET name=@name, country_name=@countryName, country_tag=@countryTag,
            emblem_path=@emblemPath, mods_json=@mods, current_save_path=@save, notes=@notes,
-           sync_identity=@sync, auto_scan=@autoScan, status=@status, current_game=@game, updated_at=@ts
+           sync_identity=@sync, auto_scan=@autoScan, theme_mode=@themeMode, theme_color=@themeColor, status=@status, current_game=@game, updated_at=@ts
          WHERE id=@id`,
       )
       .run({
@@ -429,6 +452,8 @@ export class MegaDb {
         notes: next.notes,
         sync: next.syncIdentity ? 1 : 0,
         autoScan: next.autoScan ? 1 : 0,
+        themeMode: next.themeMode,
+        themeColor: next.themeColor,
         status: next.status,
         game: next.currentGame,
         ts: now(),
@@ -472,7 +497,7 @@ export class MegaDb {
         )
         .run(ts, args.finalSavePath, args.finalStats ? JSON.stringify(args.finalStats) : null, id);
       const countryName = args.newCountryName?.trim() || c.countryName;
-      const countryTag = (args.newCountryTag?.trim() || c.countryTag).toUpperCase();
+      const countryTag = normalizeTag(args.newCountryTag?.trim() || c.countryTag);
       this.db
         .prepare(
           `INSERT INTO timeline (campaign_id, game, status, started_at, country_name, country_tag)

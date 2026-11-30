@@ -4,6 +4,27 @@
 
 :root {
   color-scheme: dark;
+  /* accent palette (space-separated RGB); overwritten at runtime by lib/theme.ts */
+  --accent-200: 248 230 180;
+  --accent-300: 243 214 139;
+  --accent-400: 231 192 98;
+  --accent-500: 212 165 60;
+  --accent-600: 169 127 37;
+  --accent-700: 122 91 26;
+  /* the realm's true colours, used for decorative washes (can be very dark) */
+  --realm-1: 212 165 60;
+  --realm-2: 96 165 250;
+}
+
+body,
+.panel,
+.btn,
+.chip {
+  transition:
+    background-color 0.6s ease,
+    border-color 0.6s ease,
+    box-shadow 0.6s ease,
+    color 0.6s ease;
 }
 
 html,
@@ -15,8 +36,8 @@ body,
 body {
   background-color: #05070b;
   background-image:
-    radial-gradient(1200px 600px at 70% -10%, rgba(212, 165, 60, 0.08), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(96, 165, 250, 0.05), transparent 60%),
+    radial-gradient(1200px 600px at 70% -10%, rgb(var(--realm-1) / 0.12), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgb(var(--realm-2) / 0.06), transparent 60%),
     linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
   background-size: auto, auto, 32px 32px, 32px 32px;
@@ -89,7 +110,7 @@ code,
 }
 
 .glow-text {
-  text-shadow: 0 0 40px rgba(212, 165, 60, 0.25), 0 2px 0 rgba(0, 0, 0, 0.6);
+  text-shadow: 0 0 40px rgb(var(--accent-500) / 0.3), 0 2px 0 rgba(0, 0, 0, 0.6);
 }
 
 .scanline::after {
@@ -102,9 +123,9 @@ code,
 }
 
 @keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 rgba(212, 165, 60, 0.45); }
-  70% { box-shadow: 0 0 0 10px rgba(212, 165, 60, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(212, 165, 60, 0); }
+  0% { box-shadow: 0 0 0 0 rgb(var(--accent-500) / 0.45); }
+  70% { box-shadow: 0 0 0 10px rgb(var(--accent-500) / 0); }
+  100% { box-shadow: 0 0 0 0 rgb(var(--accent-500) / 0); }
 }
 .pulse-ring {
   animation: pulse-ring 2s infinite;

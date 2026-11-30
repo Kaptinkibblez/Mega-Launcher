@@ -17,7 +17,7 @@ describe('MegaDb', () => {
   it('migrates, seeds game rows and round-trips campaigns', () => {
     const dir = tmp();
     const db = new MegaDb(path.join(dir, 'x.db'));
-    expect(db.schemaVersion).toBe(2);
+    expect(db.schemaVersion).toBe(3);
     expect(db.listGamePaths().map((g) => g.game)).toEqual(['ck3', 'eu4', 'vic3', 'hoi4']);
     const c = db.createCampaign({
       name: 'Nordic Ascendancy',
@@ -27,7 +27,7 @@ describe('MegaDb', () => {
       mods: { ck3: ['mod/ugc_1.mod'], eu4: ['mod/ugc_2.mod', ''] },
     });
     expect(c.currentGame).toBe('ck3');
-    expect(c.countryTag).toBe('K_DENMARK');
+    expect(c.countryTag).toBe('k_denmark');
     expect(c.mods.eu4).toEqual(['mod/ugc_2.mod']);
     expect(db.listTimeline(c.id)).toHaveLength(1);
     const u = db.updateCampaign(c.id, { status: 'ready_to_convert', notes: 'hi' });
@@ -40,6 +40,16 @@ describe('MegaDb', () => {
     db2.deleteCampaign(c.id);
     expect(db2.listTimeline(c.id)).toHaveLength(0); // cascade
     db2.close();
+  });
+
+  it('validates theme settings', () => {
+    const db = new MegaDb(':memory:');
+    const c = db.createCampaign({ name: 'T', startingGame: 'ck3', countryName: 'X', countryTag: 'k_x' });
+    expect(c.themeMode).toBe('country');
+    expect(db.updateCampaign(c.id, { themeMode: 'custom', themeColor: '#1A426F' }).themeColor).toBe('#1a426f');
+    expect(() => db.updateCampaign(c.id, { themeColor: 'blue' })).toThrow(/#1a426f/);
+    expect(() => db.updateCampaign(c.id, { themeMode: 'neon' as never })).toThrow();
+    db.close();
   });
 
   it('stores snapshots and game paths', () => {
@@ -171,17 +181,18 @@ describe('backups and migrations', () => {
     const db = new MegaDb(file);
     db.createCampaign({ name: 'Old', startingGame: 'ck3', countryName: 'Leon', countryTag: 'k_leon' });
     // simulate a database written by v1 of the schema
-    db.db.exec('ALTER TABLE campaigns DROP COLUMN auto_scan');
+    db.db.exec('ALTER TABLE campaigns DROP COLUMN auto_scan; ALTER TABLE campaigns DROP COLUMN theme_mode; ALTER TABLE campaigns DROP COLUMN theme_color;')
     db.db.pragma('user_version = 1');
     db.close();
 
     const db2 = new MegaDb(file);
-    expect(db2.schemaVersion).toBe(2);
+    expect(db2.schemaVersion).toBe(3);
     expect(db2.listCampaigns()[0].autoScan).toBe(false);
+    expect(db2.listCampaigns()[0].themeMode).toBe('country');
     expect(db2.updateCampaign(db2.listCampaigns()[0].id, { autoScan: true }).autoScan).toBe(true);
     const backups = db2.listBackups();
     expect(backups).toHaveLength(1);
-    expect(backups[0].path).toMatch(/pre-v2\.db$/);
+    expect(backups[0].path).toMatch(/pre-v3\.db$/);
     // the backup is a complete, openable copy of the pre-upgrade data
     const old = new BetterSqlite3(backups[0].path, { readonly: true });
     expect(old.pragma('user_version', { simple: true })).toBe(1);

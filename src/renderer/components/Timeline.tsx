@@ -1,8 +1,24 @@
 import { GAMES } from '../../shared/games';
-import type { TimelineEntry } from '../../shared/types';
+import type { SaveIdentity, TimelineEntry } from '../../shared/types';
+import { MiniCrest, useHeraldry } from './Heraldry';
 import { formatDateTime } from '../lib/format';
 
-export function Timeline({ entries, compact }: { entries: TimelineEntry[]; compact?: boolean }) {
+function EraCrest({ entry, identity }: { entry: TimelineEntry; identity?: SaveIdentity | null }) {
+  const h = useHeraldry(entry.campaignId, entry.game, entry.countryTag, entry.finalStats?.identity ?? identity ?? null);
+  return <MiniCrest heraldry={h} letter={(entry.countryName || '?').slice(0, 1)} size={compact_size} />;
+}
+const compact_size = 26;
+
+export function Timeline({
+  entries,
+  compact,
+  activeIdentity,
+}: {
+  entries: TimelineEntry[];
+  compact?: boolean;
+  /** Identity of the newest scan, used for the in-progress era. */
+  activeIdentity?: SaveIdentity | null;
+}) {
   if (!entries.length) return <div className="text-sm text-slate-500">No eras recorded yet.</div>;
   return (
     <ol className="relative ml-2 border-l border-ink-600">
@@ -25,7 +41,8 @@ export function Timeline({ entries, compact }: { entries: TimelineEntry[]; compa
               </div>
               <span className={`chip ${done ? 'text-brass-300' : 'border-brass-700 text-brass-200'}`}>{done ? 'Completed' : 'In progress'}</span>
             </div>
-            <div className="mt-1 text-sm text-slate-400">
+            <div className="mt-1.5 flex items-center gap-2 text-sm text-slate-400">
+              <EraCrest entry={e} identity={e.status === 'active' ? activeIdentity : null} />
               {e.countryName || 'Unnamed realm'}
               {e.countryTag && <span className="ml-2 font-mono text-xs text-slate-500">[{e.countryTag}]</span>}
             </div>

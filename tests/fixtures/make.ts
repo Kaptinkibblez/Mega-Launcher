@@ -25,6 +25,10 @@ countries={
 		treasury=100.000
 	}
 	SWE={
+		colors={
+			map_color={ 26 66 111 }
+			country_color={ 26 66 111 }
+		}
 		government_rank=2
 		prestige=67.250
 		stability=2.000
@@ -82,6 +86,21 @@ export const CK3_META = `meta_data={
 	meta_player_name="Valdemar"
 	meta_title_name="Kingdom of Denmark"
 	meta_house_name="Estridsen"
+	meta_coat_of_arms={
+		pattern="pattern_vertical_split_01.dds"
+		color1="red"
+		color2=rgb { 240 240 240 }
+		colored_emblem={
+			texture="ce_lion.dds"
+			color1="yellow"
+			instance={ position={ 0.5 0.45 } scale={ 0.6 0.6 } }
+		}
+	}
+	meta_house_coat_of_arms={
+		pattern="pattern_solid.dds"
+		color1="blue"
+		colored_emblem={ texture="ce_crown.dds" color1="yellow" }
+	}
 }
 `;
 
@@ -138,6 +157,7 @@ version="Hearts of Iron IV v1.14.2"
 countries={
 	ENG={ political_power=50 }
 	GER={
+		politics={ ruling_party=fascism elections_allowed=no }
 		political_power=187.5
 		stability=0.72
 		war_support=0.85

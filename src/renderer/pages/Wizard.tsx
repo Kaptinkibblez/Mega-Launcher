@@ -143,7 +143,7 @@ export function Wizard({ onCreated, onCancel, canCancel }: { onCreated: (c: Camp
               </div>
               <div>
                 <label className="label">Tag</label>
-                <input className="input font-mono uppercase" value={countryTag} onChange={(e) => setCountryTag(e.target.value)} placeholder={startingGame === 'ck3' ? 'K_DENMARK' : 'DAN'} />
+                <input className="input font-mono" value={countryTag} onChange={(e) => setCountryTag(e.target.value)} placeholder={startingGame === 'ck3' ? 'K_DENMARK' : 'DAN'} />
               </div>
             </div>
             <div>

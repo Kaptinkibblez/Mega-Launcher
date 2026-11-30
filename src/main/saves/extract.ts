@@ -4,7 +4,9 @@
  * missing pieces as warnings instead of failing.
  */
 import type { GameId } from '../../shared/games';
-import type { Kpi, KpiKey, SaveStats } from '../../shared/types';
+import type { CoaDefinition, Kpi, KpiKey, SaveIdentity, SaveStats } from '../../shared/types';
+import { parseCoa } from '../heraldry/coa';
+import { parseColorValue } from '../heraldry/colors';
 import {
   countKey,
   findIndexed,
@@ -27,7 +29,7 @@ import type { SaveContainer } from './container';
 
 export type Extracted = Pick<
   SaveStats,
-  'date' | 'countryName' | 'countryTag' | 'playerName' | 'gameVersion' | 'kpis' | 'extra' | 'warnings'
+  'date' | 'countryName' | 'countryTag' | 'playerName' | 'gameVersion' | 'kpis' | 'extra' | 'warnings' | 'identity'
 >;
 
 const round = (n: number, d = 1) => {
@@ -120,6 +122,20 @@ function versionString(v: CwValue | undefined): string | undefined {
   return str(get(v, 'name'));
 }
 
+/** Coat of arms from a save block: meta_coat_of_arms, or the gamestate CoA database by id. */
+function coaFrom(v: CwValue | undefined): CoaDefinition | undefined {
+  try {
+    return parseCoa(v) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function identityOf(out: Extracted): SaveIdentity {
+  if (!out.identity) out.identity = {};
+  return out.identity;
+}
+
 // ---------------- EU4 ----------------
 
 function extractEu4(c: SaveContainer): Extracted {
@@ -140,6 +156,12 @@ function extractEu4(c: SaveContainer): Extracted {
     out.warnings.push(`Country block for ${tag} not found`);
     return out;
   }
+  const colors = get(country, 'colors');
+  const mapColor = parseColorValue(get(colors, 'map_color')) ?? parseColorValue(get(colors, 'country_color'));
+  if (mapColor) {
+    identityOf(out).color = mapColor;
+  }
+
   setKpi(out, 'prestige', 'Prestige', num(get(country, 'prestige')));
 
   const dev = num(get(country, 'development')) ?? num(get(country, 'raw_development'));
@@ -202,6 +224,10 @@ function extractHoi4(c: SaveContainer): Extracted {
     return out;
   }
   out.countryName = str(get(country, 'name')) ?? str(getPath(country, 'politics', 'name'));
+  const ideology = str(getPath(country, 'politics', 'ruling_party')) ?? str(get(country, 'ruling_party'));
+  if (ideology) identityOf(out).ideology = ideology.replace(/"/g, '');
+  const hoiColor = parseColorValue(get(country, 'color'));
+  if (hoiColor) identityOf(out).color = hoiColor;
 
   const pp = num(get(country, 'political_power'));
   setKpi(out, 'prestige', 'Political power', pp);
@@ -266,7 +292,14 @@ function extractCk3(c: SaveContainer): Extracted {
   out.date = cleanDate(str(get(meta, 'meta_date')) ?? scalarOf(game, 'date'));
   out.gameVersion = str(get(meta, 'version')) ?? scalarOf(game, 'version');
   const house = str(get(meta, 'meta_house_name'));
-  if (house) addExtra(out, 'House', house);
+  if (house) {
+    addExtra(out, 'House', house);
+    identityOf(out).houseName = house;
+  }
+  const metaCoa = coaFrom(get(meta, 'meta_coat_of_arms') ?? get(meta, 'meta_title_coat_of_arms'));
+  if (metaCoa) identityOf(out).coa = metaCoa;
+  const houseCoa = coaFrom(get(meta, 'meta_house_coat_of_arms') ?? get(meta, 'meta_dynasty_coat_of_arms'));
+  if (houseCoa) identityOf(out).houseCoa = houseCoa;
 
   const played = blockOf(game, 'played_character');
   const charId = str(get(played, 'character'));
@@ -306,6 +339,14 @@ function extractCk3(c: SaveContainer): Extracted {
     const key = str(get(title, 'key'));
     if (key) out.countryTag = key;
     if (!out.countryName) out.countryName = str(get(title, 'name'));
+    const titleColor = parseColorValue(get(title, 'color'));
+    if (titleColor) identityOf(out).color = titleColor;
+    // arms stored in the save's CoA database (covers dynamic and custom titles)
+    const coaId = str(get(title, 'coat_of_arms_id'));
+    if (coaId && !out.identity?.coa) {
+      const coa = coaFrom(childOf(game, ['coat_of_arms', 'coat_of_arms_manager_database'], coaId));
+      if (coa) identityOf(out).coa = coa;
+    }
   }
   return out;
 }
@@ -328,7 +369,12 @@ function extractVic3(c: SaveContainer): Extracted {
     const firstPlayed = isBlock(prev) ? prev.entries.find((e) => isBlock(e.value))?.value : undefined;
     countryId = str(get(firstPlayed, 'country')) ?? str(get(firstPlayed, 'idtype'));
   }
-  const metaTag = str(get(meta, 'flag')) ?? str(get(meta, 'player_country_tag'));
+  const metaFlag = get(meta, 'flag');
+  if (isBlock(metaFlag)) {
+    const coa = coaFrom(metaFlag);
+    if (coa) identityOf(out).coa = coa;
+  }
+  const metaTag = str(metaFlag) ?? str(get(meta, 'player_country_tag'));
   if (metaTag) out.countryTag = metaTag;
   out.countryName = str(get(meta, 'player_country_name')) ?? str(get(meta, 'name'));
 
@@ -342,6 +388,8 @@ function extractVic3(c: SaveContainer): Extracted {
     return out;
   }
   out.countryTag = str(get(country, 'definition')) ?? out.countryTag;
+  const v3Color = parseColorValue(get(country, 'map_color')) ?? parseColorValue(get(country, 'color'));
+  if (v3Color) identityOf(out).color = v3Color;
   setKpi(out, 'prestige', 'Prestige', numDeep(country, ['prestige'], 1));
   setKpi(out, 'economy', 'GDP', numDeep(country, ['gdp'], 2));
   setKpi(out, 'development', 'Literacy', numDeep(country, ['literacy'], 2));

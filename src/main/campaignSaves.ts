@@ -7,7 +7,7 @@ import path from 'node:path';
 import { GAMES, gameFromSavePath, type GameId } from '../shared/games';
 import type { CampaignPatch, SaveDetectedEvent, ScanResult } from '../shared/types';
 import { expandHome } from './commandLine';
-import type { MegaDb } from './db';
+import { normalizeTag, type MegaDb } from './db';
 import { findLatestSave, scanSave } from './saves';
 
 /** Parse a save and record it as the campaign's newest snapshot. Never throws for bad saves. */
@@ -44,7 +44,7 @@ export async function scanIntoCampaign(db: MegaDb, campaignId: number, savePathA
       patch.countryName = stats.countryName;
       identityUpdated = true;
     }
-    if (stats.countryTag && stats.countryTag.toUpperCase() !== fresh.countryTag) {
+    if (stats.countryTag && normalizeTag(stats.countryTag) !== fresh.countryTag) {
       patch.countryTag = stats.countryTag;
       identityUpdated = true;
     }

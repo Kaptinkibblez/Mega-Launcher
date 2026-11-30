@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { GAMES, eraLabel } from '../../shared/games';
-import type { Campaign, ModsByGame } from '../../shared/types';
+import type { Campaign, HeraldryInfo, ModsByGame, ThemeMode } from '../../shared/types';
+import { CLASSIC_ACCENT } from '../lib/theme';
 import { call } from '../lib/api';
 import { timeAgo } from '../lib/format';
 import { IconPlus, IconTrash } from '../components/Icons';
@@ -15,16 +16,18 @@ export function Campaigns({
   onSelect,
   onNew,
   onChanged,
+  heraldry,
 }: {
   campaigns: Campaign[];
   activeId: number | null;
   onSelect: (id: number) => void;
   onNew: () => void;
   onChanged: () => void;
+  heraldry: HeraldryInfo | null;
 }) {
   const toast = useToast();
   const active = campaigns.find((c) => c.id === activeId) ?? null;
-  const [form, setForm] = useState<{ name: string; countryName: string; countryTag: string; emblemPath: string; notes: string; syncIdentity: boolean; autoScan: boolean; mods: ModsByGame } | null>(null);
+  const [form, setForm] = useState<{ name: string; countryName: string; countryTag: string; emblemPath: string; notes: string; syncIdentity: boolean; autoScan: boolean; themeMode: ThemeMode; themeColor: string; mods: ModsByGame } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Campaign | null>(null);
 
   useEffect(() => {
@@ -36,6 +39,8 @@ export function Campaigns({
       emblemPath: active.emblemPath ?? '',
       notes: active.notes,
       syncIdentity: active.syncIdentity,
+      themeMode: active.themeMode,
+      themeColor: active.themeColor ?? heraldry?.color ?? CLASSIC_ACCENT,
       autoScan: active.autoScan,
       mods: active.mods,
     });
@@ -44,7 +49,15 @@ export function Campaigns({
   const save = async () => {
     if (!active || !form) return;
     try {
-      await call('campaigns:update', active.id, { ...form, emblemPath: form.emblemPath || null });
+      if (form.themeMode === 'custom' && !/^#[0-9a-f]{6}$/i.test(form.themeColor)) {
+        toast('error', 'Pick a valid colour', 'Use the colour picker or a value like #1a426f.');
+        return;
+      }
+      await call('campaigns:update', active.id, {
+        ...form,
+        emblemPath: form.emblemPath || null,
+        themeColor: /^#[0-9a-f]{6}$/i.test(form.themeColor) ? form.themeColor : null,
+      });
       toast('success', 'Campaign updated');
       onChanged();
     } catch (e) {
@@ -105,7 +118,7 @@ export function Campaigns({
               </div>
               <div>
                 <label className="label">Country tag</label>
-                <input className="input font-mono uppercase" value={form.countryTag} onChange={(e) => setForm({ ...form, countryTag: e.target.value })} />
+                <input className="input font-mono" value={form.countryTag} onChange={(e) => setForm({ ...form, countryTag: e.target.value })} />
               </div>
             </div>
             <label className="flex items-center gap-2 text-sm text-slate-300">
@@ -116,6 +129,56 @@ export function Campaigns({
               <input type="checkbox" checked={form.autoScan} onChange={(e) => setForm({ ...form, autoScan: e.target.checked })} className="accent-brass-500" />
               Automatically scan new saves while the command center is open
             </label>
+            <div>
+              <label className="label">Launcher theme</label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ['country', 'Realm colours', heraldry?.color ?? null, heraldry?.color ? `From ${heraldry.colorSource}` : 'Scan a save or set the install path'],
+                    ['custom', 'Custom colour', form.themeColor, 'Pick any accent'],
+                    ['classic', 'Classic brass', CLASSIC_ACCENT, 'The default look'],
+                  ] as [ThemeMode, string, string | null, string][]
+                ).map(([mode, label, swatch, hint]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setForm({ ...form, themeMode: mode })}
+                    className={`flex items-center gap-3 rounded-lg border p-3 text-left transition ${
+                      form.themeMode === mode ? 'border-brass-500 bg-ink-800' : 'border-ink-700 hover:border-ink-500'
+                    }`}
+                  >
+                    <span
+                      className="h-8 w-8 shrink-0 rounded-full ring-2 ring-white/10"
+                      style={{ background: swatch ?? 'repeating-linear-gradient(45deg,#273246 0 4px,#121925 4px 8px)' }}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm text-slate-100">{label}</span>
+                      <span className="block truncate text-xs text-slate-500">{hint}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {form.themeMode === 'custom' && (
+                <div className="mt-2 flex items-center gap-3">
+                  <input
+                    type="color"
+                    value={form.themeColor}
+                    onChange={(e) => setForm({ ...form, themeColor: e.target.value })}
+                    className="h-9 w-14 cursor-pointer rounded border border-ink-600 bg-ink-900"
+                  />
+                  <input
+                    className="input w-32 font-mono"
+                    value={form.themeColor}
+                    onChange={(e) => setForm({ ...form, themeColor: e.target.value })}
+                  />
+                  {heraldry?.color && (
+                    <button type="button" className="text-xs text-brass-400 hover:text-brass-300" onClick={() => setForm({ ...form, themeColor: heraldry.color! })}>
+                      Start from realm colour
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             <div>
               <label className="label">Notes</label>
               <textarea className="input min-h-[80px]" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />

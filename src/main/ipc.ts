@@ -13,6 +13,7 @@ import { toIpcError, UserError } from './errors';
 import { launchGame, prepareLaunch } from './launcher';
 import { findLatestSave } from './saves';
 import { SaveWatcher, scanIntoCampaign } from './campaignSaves';
+import { HeraldryService } from './heraldry';
 
 type Handler<C extends IpcChannel> = (...args: IpcArgs<C>) => IpcResult<C> | Promise<IpcResult<C>>;
 
@@ -46,13 +47,17 @@ export function registerIpc(
   dirs: { userData: string; logs: string },
 ): { conversions: ConversionManager; watcher: SaveWatcher } {
   const watcher = new SaveWatcher(db, (e) => broadcast('saves:detected', e));
+  const heraldry = new HeraldryService(db);
   const conversions = new ConversionManager({
     db,
     emitOutput: (e) => broadcast('convert:output', e),
     emitFinished: (e) => {
       broadcast('convert:finished', e);
       // the campaign may now be in a different game with a different save folder
-      if (e.advanced) watcher.unwatch();
+      if (e.advanced) {
+        watcher.unwatch();
+        heraldry.clear(); // the converter may have generated new flags/arms
+      }
     },
   });
 
@@ -89,7 +94,10 @@ export function registerIpc(
 
   // ---------- paths ----------
   handle('paths:list', () => db.listGamePaths());
-  handle('paths:save', (cfg) => db.saveGamePaths(cfg));
+  handle('paths:save', (cfg) => {
+    heraldry.clear();
+    return db.saveGamePaths(cfg);
+  });
   handle('paths:detect', () => detectAll());
   handle('paths:validate', (game) => {
     if (!isGameId(game)) throw new UserError('Unknown game');
@@ -191,6 +199,10 @@ export function registerIpc(
     home: os.homedir(),
   }));
 
+  handle('heraldry:resolve', (req) => {
+    if (!isGameId(req.game)) throw new UserError('Unknown game');
+    return heraldry.resolve(req);
+  });
   handle('system:backup', () => db.backup('manual'));
   handle('system:backups', () => db.listBackups());
 

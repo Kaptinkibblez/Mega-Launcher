@@ -238,11 +238,35 @@ are typically produced when the game runs with `-debug_mode`. Vic3 extraction is
 
 ---
 
+## Realm identity & theming
+
+The command center dresses itself in your realm's heraldry:
+
+| Game | Emblem | Colour source |
+| --- | --- | --- |
+| CK3 | the title's **coat of arms** as a shield, plus the **house seal** (dynasty arms) from the save | save CoA → `common/landed_titles` colour → arms' main tincture |
+| EU4 | the country's **flag** (`gfx/flags/TAG.tga`, mods first, so converter-generated tags work) | save `map_color` → `common/countries` → flag's dominant colour |
+| Vic3 | **coat of arms** (`common/coat_of_arms`) | save → `common/country_definitions` |
+| HOI4 | **flag**, using the ruling ideology's variant (`GER_fascism.tga`) when the save says so | `common/countries/colors.txt` → flag's dominant colour |
+
+- The accent colour of the whole launcher (buttons, highlights, glows, the era chain) is derived from the realm colour,
+  with lightness and saturation adjusted so dark or grey colours stay readable.
+- A faded crest watermark and colour wash sit behind the country name, and crests appear in the sidebar and on every timeline era.
+- After a conversion, the realm keeps its previous colours until the new game's first save provides new ones.
+- Per campaign (**Campaigns → Launcher theme**) you can choose **Realm colours** (default), a **Custom colour**, or **Classic brass**.
+
+Coats of arms are composited from the game's own textures (`gfx/coat_of_arms/…`, DDS: DXT1/DXT3/DXT5 or uncompressed).
+Pattern channels red/green/blue take colour 1/2/3, and emblems are placed from their instances. Named colours come from
+`common/named_colors`. If a texture can't be read (for example BC7-compressed, or the install path isn't set), a drawn
+approximation is used instead: the pattern division plus a matching heraldic charge (cross, star, crescent, crown, fleur-de-lis,
+tower, otherwise a roundel). Set each game's **install folder** in Settings for full-fidelity arms and flags. CK3 and Victoria 3
+content is read from the install's `game/` folder.
+
 ## Data model (SQLite)
 
 | Table | Columns |
 | --- | --- |
-| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity, auto_scan |
+| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity, auto_scan, theme_mode, theme_color |
 | `save_snapshots` | id, campaign_id, game, save_path, stats_json, timestamp |
 | `game_paths` | game, install_path, save_dir, user_dir, launch_command, write_mod_load, touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output |
 | `timeline` | one row per era: game, status, start/end, identity, final save and final stats |
@@ -267,6 +291,7 @@ src/
     detect.ts      Steam library / install / save folder detection
     campaignSaves.ts  scan-into-campaign + save-folder watcher (debounced, waits for writes to finish)
     saves/         clausewitz parser, container (zip/binary detection), per-game extractors, worker
+    heraldry/      TGA/DDS decoders + PNG encoder, colour parsing, CoA compositor, game/mod file lookups
   preload/       contextBridge with an allow-list of channels
   renderer/      React UI (Dashboard, Wizard, Settings, History, Campaigns)
 tests/           vitest: parser, containers, command line; *.electron.test.ts: DB + conversion flow

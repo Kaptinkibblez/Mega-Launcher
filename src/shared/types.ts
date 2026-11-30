@@ -26,7 +26,13 @@ export interface Campaign {
   syncIdentity: boolean;
   /** Scan new saves automatically when they appear in the save folder. */
   autoScan: boolean;
+  /** How the launcher accent colour is chosen while this campaign is active. */
+  themeMode: ThemeMode;
+  /** Manual accent colour (#rrggbb), used when themeMode is 'custom'. */
+  themeColor: string | null;
 }
+
+export type ThemeMode = 'country' | 'custom' | 'classic';
 
 export interface CampaignInput {
   name: string;
@@ -52,6 +58,8 @@ export type CampaignPatch = Partial<
     | 'notes'
     | 'syncIdentity'
     | 'autoScan'
+    | 'themeMode'
+    | 'themeColor'
     | 'currentGame'
   >
 >;
@@ -102,6 +110,75 @@ export interface SaveStats {
   fileSize: number;
   fileModified: string;
   parseMs: number;
+  /** Visual identity found in the save (colours, coats of arms). */
+  identity?: SaveIdentity;
+}
+
+// ---------- heraldry ----------
+
+export type RGB = [number, number, number];
+
+/** A colour as written in Paradox files: a named colour ("red") or explicit RGB. */
+export type CoaColor = string | { rgb: RGB };
+
+export interface CoaInstance {
+  position: [number, number];
+  scale: [number, number];
+  rotation: number;
+  depth: number;
+}
+
+export interface CoaEmblem {
+  kind: 'colored' | 'textured';
+  texture: string;
+  colors: (CoaColor | null)[];
+  instances: CoaInstance[];
+}
+
+/** Coat of arms definition (CK3 / Vic3 coat-of-arms system), unresolved. */
+export interface CoaDefinition {
+  pattern: string | null;
+  colors: (CoaColor | null)[];
+  emblems: CoaEmblem[];
+}
+
+export interface SaveIdentity {
+  color?: RGB;
+  color2?: RGB;
+  coa?: CoaDefinition;
+  houseCoa?: CoaDefinition;
+  houseName?: string;
+  /** HOI4 ruling ideology, used to pick flag variants (GER_fascism.tga). */
+  ideology?: string;
+}
+
+/** A coat of arms with colours resolved to hex, plus a rendered image when the game textures were readable. */
+export interface ResolvedCoa {
+  pattern: string | null;
+  colors: string[];
+  emblems: { kind: 'colored' | 'textured'; texture: string; colors: string[]; instances: CoaInstance[] }[];
+  /** PNG data URL composited from the game's own textures, when available. */
+  image: string | null;
+}
+
+export interface HeraldryRequest {
+  campaignId: number;
+  game: GameId;
+  tag: string;
+  identity?: SaveIdentity | null;
+}
+
+export interface HeraldryInfo {
+  /** Primary country colour (#rrggbb). */
+  color: string | null;
+  color2: string | null;
+  colorSource: 'save' | 'game files' | 'flag' | null;
+  /** Flag image (PNG data URL) for flag-based games (EU4, HOI4). */
+  flag: string | null;
+  coa: ResolvedCoa | null;
+  houseCoa: ResolvedCoa | null;
+  houseName: string | null;
+  notes: string[];
 }
 
 export interface SaveSnapshot {

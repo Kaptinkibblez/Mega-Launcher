@@ -1,6 +1,8 @@
 import type { GameId } from './games';
 import type {
   ActivityEntry,
+  HeraldryInfo,
+  HeraldryRequest,
   BackupInfo,
   SaveDetectedEvent,
   Campaign,
@@ -58,6 +60,7 @@ export interface IpcContract {
   'dialog:open': [[opts: FileDialogOptions], string | null];
   'shell:reveal': [[path: string], void];
   'system:info': [[], SystemInfo];
+  'heraldry:resolve': [[req: HeraldryRequest], HeraldryInfo];
   'system:backup': [[], BackupInfo];
   'system:backups': [[], BackupInfo[]];
 }

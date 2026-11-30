@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { GAMES } from '../shared/games';
-import type { Campaign } from '../shared/types';
+import type { Campaign, SaveIdentity, TimelineEntry } from '../shared/types';
+import { applyTheme } from './lib/theme';
+import { MiniCrest, useHeraldry } from './components/Heraldry';
 import { call, hasBridge } from './lib/api';
 import { IconCommand, IconFlag, IconHistory, IconPlus, IconSettings } from './components/Icons';
 import { useToast } from './components/Toast';
@@ -44,6 +46,61 @@ export default function App() {
   const [activeId, setActiveId] = useState<number | null>(readActive());
   const [view, setView] = useState<View>('dashboard');
   const [home, setHome] = useState('');
+  const [identity, setIdentity] = useState<SaveIdentity | null>(null);
+
+  const active = campaigns?.find((c) => c.id === activeId) ?? null;
+
+  // Identity (colours, arms) from the newest scan of the current game.
+  useEffect(() => {
+    if (!active) {
+      setIdentity(null);
+      return;
+    }
+    let alive = true;
+    call('saves:snapshots', active.id, 5)
+      .then((snaps) => {
+        if (!alive) return;
+        const snap = snaps.find((s) => s.game === active.currentGame);
+        setIdentity(snap?.stats.identity ?? null);
+      })
+      .catch(() => alive && setIdentity(null));
+    return () => {
+      alive = false;
+    };
+  }, [active?.id, active?.currentGame, active?.updatedAt]);
+
+  const heraldry = useHeraldry(active?.id, active?.currentGame, active?.countryTag, identity, active?.mods);
+
+  // Colours carry over from the previous era until the new game provides its own.
+  const [prevEra, setPrevEra] = useState<TimelineEntry | null>(null);
+  useEffect(() => {
+    if (!active) return setPrevEra(null);
+    let alive = true;
+    call('campaigns:timeline', active.id)
+      .then((tl) => alive && setPrevEra([...tl].reverse().find((t) => t.status === 'completed') ?? null))
+      .catch(() => alive && setPrevEra(null));
+    return () => {
+      alive = false;
+    };
+  }, [active?.id, active?.currentGame]);
+  const prevHeraldry = useHeraldry(
+    heraldry && !heraldry.color && prevEra ? active?.id : null,
+    prevEra?.game,
+    prevEra?.countryTag,
+    prevEra?.finalStats?.identity ?? null,
+  );
+  const realmColor = heraldry?.color ?? prevHeraldry?.color ?? null;
+  const realmColor2 = heraldry?.color ? heraldry.color2 : (prevHeraldry?.color2 ?? null);
+
+  // Dress the whole launcher in the realm's colours.
+  useEffect(() => {
+    if (!active || active.themeMode === 'classic') {
+      applyTheme(null);
+      return;
+    }
+    const accent = active.themeMode === 'custom' ? active.themeColor : realmColor;
+    applyTheme(accent, realmColor ?? accent, realmColor2);
+  }, [active?.id, active?.themeMode, active?.themeColor, realmColor, realmColor2]);
 
   const refresh = useCallback(async () => {
     try {
@@ -81,7 +138,6 @@ export default function App() {
     return <div className="flex h-full items-center justify-center font-display text-xl tracking-widest text-brass-400/70">LOADING…</div>;
   }
 
-  const active = campaigns.find((c) => c.id === activeId) ?? null;
   const noCampaigns = campaigns.length === 0;
   const effectiveView: View = noCampaigns && view !== 'settings' ? 'wizard' : view;
 
@@ -102,6 +158,15 @@ export default function App() {
         {campaigns.length > 0 && (
           <div className="mt-8">
             <div className="mb-2 px-3 text-[10px] uppercase tracking-[0.25em] text-slate-600">Active campaign</div>
+            {active && (
+              <div className="mb-3 flex items-center gap-3 px-3">
+                <MiniCrest heraldry={heraldry} letter={(active.countryName || active.name).slice(0, 1)} size={30} />
+                <div className="min-w-0">
+                  <div className="truncate font-display text-sm text-slate-100">{active.countryName || 'Unnamed Realm'}</div>
+                  <div className="truncate text-[10px] uppercase tracking-[0.2em] text-brass-400/80">{GAMES[active.currentGame].era}</div>
+                </div>
+              </div>
+            )}
             <select
               className="input text-sm"
               value={activeId ?? ''}
@@ -144,13 +209,14 @@ export default function App() {
             key={active.id}
             campaign={active}
             home={home}
+            heraldry={heraldry}
             onChanged={refresh}
             onNavigate={(v) => setView(v)}
           />
         )}
         {effectiveView === 'history' && active && <History campaign={active} />}
         {effectiveView === 'campaigns' && (
-          <Campaigns campaigns={campaigns} activeId={activeId} onSelect={setActiveId} onNew={() => setView('wizard')} onChanged={refresh} />
+          <Campaigns campaigns={campaigns} activeId={activeId} onSelect={setActiveId} onNew={() => setView('wizard')} onChanged={refresh} heraldry={heraldry} />
         )}
         {effectiveView === 'settings' && <Settings initialGame={active?.currentGame} />}
         </ErrorBoundary>

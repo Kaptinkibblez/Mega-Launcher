@@ -193,7 +193,7 @@ export function ConvertModal({
             </div>
             <div>
               <label className="label">Country tag</label>
-              <input className="input font-mono uppercase" value={newTag} onChange={(e) => setNewTag(e.target.value)} />
+              <input className="input font-mono" value={newTag} onChange={(e) => setNewTag(e.target.value)} />
               <div className="hint">Converters often assign new tags. Leave as-is and the first scanned save will correct it.</div>
             </div>
             <div className="rounded-lg border border-ink-700 bg-ink-950/60 p-3 text-xs leading-relaxed text-slate-400">

@@ -28,6 +28,7 @@ const CHANNELS: IpcChannel[] = [
   'dialog:open',
   'shell:reveal',
   'system:info',
+  'heraldry:resolve',
   'system:backup',
   'system:backups',
 ];
