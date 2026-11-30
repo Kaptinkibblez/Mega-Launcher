@@ -37,3 +37,28 @@ export function tildify(p: string, home?: string): string {
   if (home && p.startsWith(home + '/')) return '~' + p.slice(home.length);
   return p;
 }
+
+/** "212 h", "3 h 12 m", "45 m", "< 1 m" */
+export function formatDuration(seconds: number): string {
+  if (!seconds || seconds < 60) return '< 1 m';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (h >= 100) return `${h} h`;
+  if (h > 0) return m ? `${h} h ${m} m` : `${h} h`;
+  return `${m} m`;
+}
+
+/** Live session timer: "1:05:09" */
+export function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+/** Year of a Paradox date ("1444.11.11" → 1444; "-200.1.1" → -200). */
+export function yearOf(date: string | null | undefined): number | null {
+  const m = /^(-?\d+)\./.exec(date ?? '');
+  return m ? Number(m[1]) : null;
+}

@@ -289,6 +289,62 @@ export interface ConversionRun {
 
 export type ActivityKind = 'create' | 'launch' | 'convert' | 'scan' | 'status' | 'error';
 
+export interface ArchivedSave {
+  id: number;
+  campaignId: number;
+  game: GameId;
+  originalPath: string;
+  archivedPath: string;
+  reason: 'conversion' | 'manual';
+  sizeBytes: number;
+  /** In-game date at archive time, when known. */
+  gameDate: string | null;
+  createdAt: string;
+}
+
+export interface PlaySession {
+  id: number;
+  campaignId: number;
+  game: GameId;
+  startedAt: string;
+  /** Last time the game was seen running (ended sessions: their end). */
+  lastSeen: string;
+  ended: boolean;
+}
+
+export interface GameRunState {
+  game: GameId;
+  running: boolean;
+  pid: number | null;
+  since: string | null;
+  campaignId: number | null;
+}
+
+export interface EraRecap {
+  timelineId: number;
+  game: GameId;
+  firstDate: string | null;
+  lastDate: string | null;
+  /** First and latest scan of this era (for stat changes). */
+  first: SaveStats | null;
+  last: SaveStats | null;
+  seconds: number;
+  scans: number;
+}
+
+export interface CampaignSummary {
+  playtime: PlaytimeByGame;
+  totalSeconds: number;
+  /** Earliest and latest in-game dates across every era. */
+  firstDate: string | null;
+  latestDate: string | null;
+  eras: EraRecap[];
+  archivedSaves: number;
+}
+
+/** Played time per game for one campaign, in seconds. */
+export type PlaytimeByGame = Partial<Record<GameId, number>>;
+
 export interface ActivityEntry {
   id: number;
   campaignId: number;

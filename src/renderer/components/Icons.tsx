@@ -76,6 +76,12 @@ export const IconReveal = (p: P) => (
 export const IconStop = (p: P) => (
   <svg {...base(p)}><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" /></svg>
 );
+export const IconArchive = (p: P) => (
+  <svg {...base(p)}><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" /><path d="M10 13h4" /></svg>
+);
+export const IconHourglass = (p: P) => (
+  <svg {...base(p)}><path d="M6 3h12M6 21h12M7 3c0 5 10 6 10 9s-10 4-10 9M17 3c0 5-10 6-10 9s10 4 10 9" /></svg>
+);
 export const IconWand = (p: P) => (
   <svg {...base(p)}><path d="M15 4V2M15 10V8M11 6h2M17 6h2M3 21l12-12" /><path d="M18.5 13.5l1 1M20 11h1M9.5 3.5l1 1" /></svg>
 );

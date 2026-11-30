@@ -24,6 +24,12 @@ const CHANNELS: IpcChannel[] = [
   'saves:latest',
   'saves:snapshots',
   'saves:watch',
+  'saves:archive',
+  'saves:archived',
+  'games:status',
+  'campaigns:playtime',
+  'campaigns:summary',
+  'campaigns:exportChronicle',
   'saves:unwatch',
   'dialog:open',
   'shell:reveal',
@@ -43,7 +49,7 @@ const CHANNELS: IpcChannel[] = [
   'system:backup',
   'system:backups',
 ];
-const EVENTS: IpcEventName[] = ['convert:output', 'convert:finished', 'saves:detected', 'converters:progress', 'game:exited'];
+const EVENTS: IpcEventName[] = ['convert:output', 'convert:finished', 'saves:detected', 'converters:progress', 'game:status', 'game:exited'];
 
 const api: MegaApi = {
   invoke(channel, ...args) {

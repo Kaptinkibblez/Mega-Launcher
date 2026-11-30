@@ -6,6 +6,8 @@ import { registerIpc } from './ipc';
 import { defaultStoreDir } from './converters/store';
 import type { ConversionManager } from './converter';
 import type { SaveWatcher } from './campaignSaves';
+import type { GameMonitor } from './gameMonitor';
+import { defaultArchiveRoot } from './saveArchive';
 
 // Keep the app name stable so userData resolves to ~/.config/mega-launcher on Linux.
 app.setName('mega-launcher');
@@ -13,6 +15,7 @@ app.setName('mega-launcher');
 let db: MegaDb | null = null;
 let conversions: ConversionManager | null = null;
 let watcher: SaveWatcher | null = null;
+let monitor: GameMonitor | null = null;
 let mainWindow: BrowserWindow | null = null;
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -132,13 +135,16 @@ if (!gotLock) {
     }
     db.failInterruptedRuns();
     db.backupIfStale();
-    ({ conversions, watcher } = registerIpc(db, {
+    db.closeDanglingSessions();
+    ({ conversions, watcher, monitor } = registerIpc(db, {
+      archive: defaultArchiveRoot(),
       userData,
       logs: path.join(userData, 'logs'),
       converterStore: defaultStoreDir(),
       // converters shipped with the launcher (electron-builder extraResources → resources/converters)
       bundledConverters: app.isPackaged ? path.join(process.resourcesPath, 'converters') : path.join(app.getAppPath(), 'converters'),
     }));
+    monitor.start();
     createWindow();
   });
 
@@ -148,6 +154,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     watcher?.unwatch();
+    monitor?.stop();
     conversions?.cancelAll();
     db?.close();
     db = null;

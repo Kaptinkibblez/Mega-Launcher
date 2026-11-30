@@ -17,6 +17,9 @@ import { launchGame, prepareLaunch } from './launcher';
 import { findLatestSave } from './saves';
 import { SaveWatcher, scanIntoCampaign } from './campaignSaves';
 import { HeraldryService } from './heraldry';
+import { GameMonitor } from './gameMonitor';
+import { archiveSave } from './saveArchive';
+import { buildChronicle } from './chronicle';
 
 type Handler<C extends IpcChannel> = (...args: IpcArgs<C>) => IpcResult<C> | Promise<IpcResult<C>>;
 
@@ -61,8 +64,9 @@ const IMAGE_MIME: Record<string, string> = {
 
 export function registerIpc(
   db: MegaDb,
-  dirs: { userData: string; logs: string; converterStore: string; bundledConverters: string | null },
-): { conversions: ConversionManager; watcher: SaveWatcher } {
+  dirs: { userData: string; logs: string; converterStore: string; bundledConverters: string | null; archive: string; procRoot?: string },
+): { conversions: ConversionManager; watcher: SaveWatcher; monitor: GameMonitor } {
+  const monitor = new GameMonitor(db, (s) => broadcast('game:status', s), { procRoot: dirs.procRoot });
   const store = new ConverterStore({
     db,
     storeDir: dirs.converterStore,
@@ -80,6 +84,7 @@ export function registerIpc(
     db,
     emitOutput: (e) => broadcast('convert:output', e),
     store,
+    archiveRoot: dirs.archive,
     emitFinished: (e) => {
       broadcast('convert:finished', e);
       notifyIfAway(e.success ? 'Conversion complete' : 'Conversion failed', e.summary);
@@ -171,16 +176,49 @@ export function registerIpc(
     const { resolved, checks } = prepareLaunch(c, db.getGamePaths(c.currentGame));
     return { command: resolved?.display ?? null, checks };
   });
-  handle('launch:game', (campaignId) =>
-    launchGame(campaignId, {
+  handle('launch:game', async (campaignId) => {
+    const res = await launchGame(campaignId, {
       db,
       logsDir: dirs.logs,
       onExit: (info) => broadcast('game:exited', info),
-    }),
-  );
+    });
+    if (res.ok) monitor.noteLaunch(campaignId, db.requireCampaign(campaignId).currentGame);
+    return res;
+  });
+  handle('games:status', () => monitor.status());
+  handle('campaigns:playtime', (id) => db.playtime(id));
+  handle('campaigns:summary', (id) => db.campaignSummary(id));
+  handle('campaigns:exportChronicle', async (id) => {
+    const c = db.requireCampaign(id);
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const safeName = c.name.replace(/[^\w .-]+/g, '').trim() || 'campaign';
+    const docs = app.getPath('documents');
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Export chronicle',
+      defaultPath: path.join(fs.existsSync(docs) ? docs : os.homedir(), `${safeName} — chronicle.html`),
+      filters: [{ name: 'Web page', extensions: ['html'] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    const file = res.filePath.endsWith('.html') ? res.filePath : `${res.filePath}.html`;
+    fs.writeFileSync(file, buildChronicle(id, { db, heraldry, appRoot: app.getAppPath() }));
+    db.addActivity(id, 'status', `Exported chronicle to ${path.basename(file)}`);
+    void shell.openPath(file);
+    return file;
+  });
 
   // ---------- conversion ----------
-  handle('convert:preflight', (campaignId) => conversionPreflight(db, campaignId, store));
+  handle('convert:preflight', (campaignId) => {
+    const pre = conversionPreflight(db, campaignId, store);
+    if (monitor.isRunning(pre.fromGame)) {
+      pre.checks.unshift({
+        ok: false,
+        severity: 'warning',
+        label: `${GAMES[pre.fromGame].name} is still running`,
+        detail: 'Save and quit first, so the converter gets your final save. (The save is archived before converting either way.)',
+      });
+    }
+    return pre;
+  });
   handle('convert:start', (campaignId, opts) => conversions.start(campaignId, opts ?? {}));
   handle('convert:cancel', (runId) => conversions.cancel(runId));
   handle('convert:runs', (campaignId) => db.listConversionRuns(campaignId));
@@ -197,6 +235,13 @@ export function registerIpc(
   handle('saves:scan', (campaignId, savePathArg) => scanIntoCampaign(db, campaignId, savePathArg));
   handle('saves:watch', (campaignId) => watcher.watch(campaignId));
   handle('saves:unwatch', () => watcher.unwatch());
+  handle('saves:archive', (campaignId) => {
+    const c = db.requireCampaign(campaignId);
+    const a = archiveSave(db, dirs.archive, c, 'manual');
+    db.addActivity(campaignId, 'scan', `Archived ${path.basename(a.originalPath)}${a.gameDate ? ` (${a.gameDate})` : ''}`);
+    return a;
+  });
+  handle('saves:archived', (campaignId) => db.listArchivedSaves(campaignId));
   handle('saves:snapshots', (campaignId, limit) => db.listSnapshots(campaignId, limit ?? 50));
 
   // ---------- dialogs / system ----------
@@ -275,5 +320,5 @@ export function registerIpc(
   handle('system:backup', () => db.backup('manual'));
   handle('system:backups', () => db.listBackups());
 
-  return { conversions, watcher };
+  return { conversions, watcher, monitor };
 }

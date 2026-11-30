@@ -47,13 +47,13 @@ function Tile({ slot, stats, previous, trend }: { slot: (typeof SLOTS)[number]; 
       <div className="mt-2 flex items-end justify-between gap-2">
         <div
           className={`min-w-0 truncate font-mono font-semibold leading-[34px] ${kpi ? 'text-slate-50' : 'text-slate-700'} ${
-            valueText.length > 8 || (pts.length > 1 && valueText.length > 6) ? 'text-xl' : 'text-[28px]'
+            valueText.length > 8 || (pts.length > 1 && valueText.length > 5) ? 'text-xl' : pts.length > 1 && valueText.length > 3 ? 'text-2xl' : 'text-[28px]'
           }`}
           title={kpi ? String(kpi.value) : undefined}
         >
           {valueText}
         </div>
-        {pts.length > 1 && <Sparkline points={pts} onFocusPoint={setFocus} ariaLabel={`${slot.title} over the last ${pts.length} saves`} />}
+        {pts.length > 1 && <Sparkline points={pts} width={88} onFocusPoint={setFocus} ariaLabel={`${slot.title} over the last ${pts.length} saves`} />}
       </div>
       <div className="mt-0.5 flex items-baseline justify-between gap-2 text-xs">
         {focus ? (

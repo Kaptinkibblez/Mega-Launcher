@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { GAMES } from '../../shared/games';
-import type { ActivityEntry, Campaign, ConversionRun, SaveSnapshot, TimelineEntry } from '../../shared/types';
+import type { ActivityEntry, ArchivedSave, Campaign, CampaignSummary, ConversionRun, SaveSnapshot, TimelineEntry } from '../../shared/types';
 import { call } from '../lib/api';
 import { basename, formatDateTime, formatNumber } from '../lib/format';
 import { Timeline } from '../components/Timeline';
+import { IconFile, IconReveal } from '../components/Icons';
 import { useToast } from '../components/Toast';
 
 export function History({ campaign }: { campaign: Campaign }) {
@@ -13,6 +14,9 @@ export function History({ campaign }: { campaign: Campaign }) {
   const [snaps, setSnaps] = useState<SaveSnapshot[]>([]);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [openRun, setOpenRun] = useState<number | null>(null);
+  const [summary, setSummary] = useState<CampaignSummary | null>(null);
+  const [archived, setArchived] = useState<ArchivedSave[]>([]);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -20,8 +24,12 @@ export function History({ campaign }: { campaign: Campaign }) {
       call('convert:runs', campaign.id),
       call('saves:snapshots', campaign.id, 100),
       call('campaigns:activity', campaign.id, 100),
+      call('campaigns:summary', campaign.id),
+      call('saves:archived', campaign.id),
     ])
-      .then(([t, r, s, a]) => {
+      .then(([t, r, s, a, sum, arch]) => {
+        setSummary(sum);
+        setArchived(arch);
         setTimeline(t);
         setRuns(r);
         setSnaps(s);
@@ -32,15 +40,35 @@ export function History({ campaign }: { campaign: Campaign }) {
 
   return (
     <div className="space-y-5">
-      <div>
-        <div className="text-sm uppercase tracking-[0.3em] text-brass-400">{campaign.name}</div>
-        <h1 className="mt-1 font-display text-4xl text-slate-50">Chronicle</h1>
+      <div className="flex items-end justify-between gap-6">
+        <div>
+          <div className="text-sm uppercase tracking-[0.3em] text-brass-400">{campaign.name}</div>
+          <h1 className="mt-1 font-display text-4xl text-slate-50">Chronicle</h1>
+        </div>
+        <button
+          className="btn-primary"
+          disabled={exporting}
+          title="One self-contained HTML page: every era with its arms, lettering and stats — share it or keep it"
+          onClick={async () => {
+            setExporting(true);
+            try {
+              const file = await call('campaigns:exportChronicle', campaign.id);
+              if (file) toast('success', 'Chronicle exported', file);
+            } catch (e) {
+              toast('error', 'Export failed', (e as Error).message);
+            } finally {
+              setExporting(false);
+            }
+          }}
+        >
+          <IconFile size={16} /> {exporting ? 'Exporting…' : 'Export chronicle'}
+        </button>
       </div>
 
       <div className="grid grid-cols-12 gap-5">
         <section className="panel col-span-5 p-6">
           <h3 className="panel-title mb-5">Eras</h3>
-          <Timeline entries={timeline} />
+          <Timeline entries={timeline} recaps={summary?.eras} />
         </section>
 
         <section className="col-span-7 space-y-5">
@@ -115,6 +143,33 @@ export function History({ campaign }: { campaign: Campaign }) {
                   </tbody>
                 </table>
               </div>
+            )}
+          </div>
+
+          <div className="panel p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="panel-title">Archived saves</h3>
+              <span className="text-xs text-slate-500">Final saves are archived automatically before every conversion</span>
+            </div>
+            {archived.length === 0 ? (
+              <div className="text-sm text-slate-500">Nothing archived yet. Use “Archive” on the Command Center to keep a copy of any save.</div>
+            ) : (
+              <ul className="divide-y divide-ink-800 text-sm">
+                {archived.map((a) => (
+                  <li key={a.id} className="flex items-center gap-3 py-2">
+                    <span className="w-12 shrink-0 text-xs text-slate-500">{GAMES[a.game].shortName}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-slate-300" title={a.archivedPath}>
+                      {basename(a.archivedPath)}
+                    </span>
+                    <span className="shrink-0 font-mono text-xs text-slate-500">{a.gameDate ?? ''}</span>
+                    <span className={`chip shrink-0 ${a.reason === 'conversion' ? 'text-brass-300' : ''}`}>{a.reason === 'conversion' ? 'Era end' : 'Manual'}</span>
+                    <span className="w-36 shrink-0 text-right text-xs text-slate-500">{formatDateTime(a.createdAt)}</span>
+                    <button className="text-slate-500 hover:text-brass-300" title="Show in folder" onClick={() => call('shell:reveal', a.archivedPath).catch(() => {})}>
+                      <IconReveal size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
 

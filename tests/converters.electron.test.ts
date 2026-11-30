@@ -305,6 +305,22 @@ describe('converter store', () => {
     }
   });
 
+  it('managed conversions read the archived copy of the final save', async () => {
+    const { dir, db, campaign, store, save } = setup();
+    const zip = path.join(dir, 'EU4ToVic3-0.9Iasi-win-x64.zip');
+    fs.writeFileSync(zip, releaseZip('EU4ToVic3Converter'));
+    await store.install(zip, 'imported');
+    let done!: (e: ConverterFinishedEvent) => void;
+    const fin = new Promise<ConverterFinishedEvent>((r) => (done = r));
+    const out: string[] = [];
+    new ConversionManager({ db, store, archiveRoot: path.join(dir, 'archive'), emitOutput: (e) => out.push(e.text), emitFinished: done }).start(campaign.id, {});
+    expect((await fin).success).toBe(true);
+    const [arch] = db.listArchivedSaves(campaign.id);
+    expect(arch.originalPath).toBe(save);
+    expect(out.join('')).toContain(`[INFO] save: ${arch.archivedPath}`);
+    expect(fs.readFileSync(path.join(store.backendDir(db.listConverters()[0]), 'configuration.txt'), 'utf8')).toContain(arch.archivedPath);
+  });
+
   it('never offers a save from another game to a converter', async () => {
     const { dir, db, campaign, store } = setup(); // campaign is in EU4
     const folder = path.join(dir, 'CK3ToEU4');

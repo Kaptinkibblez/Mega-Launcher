@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GAMES, eraLabel, nextGame } from '../../shared/games';
-import type { ActivityEntry, Campaign, CheckItem, HeraldryInfo, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
+import { GAMES, eraLabel, nextGame, type GameId } from '../../shared/games';
+import type { ActivityEntry, Campaign, CampaignSummary, CheckItem, GameRunState, HeraldryInfo, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
 import { HouseSeal, RealmEmblem } from '../components/Heraldry';
 import { RealmName } from '../components/RealmName';
 import { pickRealmFont } from '../../shared/realmFonts';
 import { call, on } from '../lib/api';
-import { basename, formatBytes, tildify, timeAgo } from '../lib/format';
+import { basename, formatBytes, formatClock, formatDuration, tildify, timeAgo, yearOf } from '../lib/format';
 import { ChainProgress } from '../components/ChainProgress';
 import { Checks } from '../components/Checks';
 import { ConvertModal } from '../components/ConvertModal';
-import { IconConvert, IconFile, IconFlag, IconHistory, IconPlay, IconReveal, IconScan, IconWarn } from '../components/Icons';
+import { IconArchive, IconHourglass, IconConvert, IconFile, IconFlag, IconHistory, IconPlay, IconReveal, IconScan, IconWarn } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { StatGrid } from '../components/StatGrid';
 import { Timeline } from '../components/Timeline';
@@ -58,17 +58,23 @@ export function Dashboard({
   const [launchFailure, setLaunchFailure] = useState<{ error: string; checks: CheckItem[]; command?: string } | null>(null);
   const [showConvert, setShowConvert] = useState(false);
   const [running, setRunning] = useState<number | null>(null);
+  const [summary, setSummary] = useState<CampaignSummary | null>(null);
+  const [gameRun, setGameRun] = useState<GameRunState | null>(null);
+  const [, setTick] = useState(0);
+  const [archiving, setArchiving] = useState(false);
 
   const game = GAMES[campaign.currentGame];
   const next = nextGame(campaign.currentGame);
 
   const load = useCallback(async () => {
-    const [snaps, tl, act, emb] = await Promise.all([
+    const [snaps, tl, act, emb, sum] = await Promise.all([
       call('saves:snapshots', campaign.id, 25),
       call('campaigns:timeline', campaign.id),
       call('campaigns:activity', campaign.id, 12),
       call('campaigns:emblem', campaign.id),
+      call('campaigns:summary', campaign.id),
     ]);
+    setSummary(sum);
     const sameGame = snaps.filter((s) => s.game === campaign.currentGame);
     const latest = sameGame[0] ?? null;
     setSnapshot(latest);
@@ -91,6 +97,40 @@ export function Dashboard({
   useEffect(() => {
     load().catch((e) => toast('error', 'Could not load dashboard', e.message));
   }, [load, campaign.updatedAt, toast]);
+
+  // Is the campaign's current game running right now? (detected from /proc, native or Proton)
+  useEffect(() => {
+    let alive = true;
+    call('games:status').then((all) => alive && setGameRun(all.find((g) => g.game === campaign.currentGame) ?? null), () => {});
+    const off = on('game:status', (s) => {
+      if (s.game !== campaign.currentGame) return;
+      setGameRun(s);
+      if (!s.running) void call('campaigns:summary', campaign.id).then(setSummary, () => {}); // playtime changed
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [campaign.id, campaign.currentGame]);
+  const inGame = !!gameRun?.running && (gameRun.campaignId === null || gameRun.campaignId === campaign.id);
+  useEffect(() => {
+    if (!inGame) return;
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [inGame]);
+
+  const archiveNow = async () => {
+    setArchiving(true);
+    try {
+      const a = await call('saves:archive', campaign.id);
+      toast('success', 'Save archived', `${basename(a.archivedPath)}${a.gameDate ? ` · ${a.gameDate}` : ''}`);
+      setSummary(await call('campaigns:summary', campaign.id));
+    } catch (e) {
+      toast('error', 'Could not archive', (e as Error).message);
+    } finally {
+      setArchiving(false);
+    }
+  };
 
   // Watch the current game's save folder while the dashboard is open.
   useEffect(() => {
@@ -291,12 +331,29 @@ export function Dashboard({
                   Realm colours
                 </span>
               )}
+              {inGame && gameRun?.since && (
+                <span className="chip border-emerald-700 text-emerald-300" title="Detected running game — playtime is being recorded">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  In game {formatClock((Date.now() - new Date(gameRun.since).getTime()) / 1000)}
+                </span>
+              )}
+              {summary && yearOf(summary.firstDate) !== null && yearOf(summary.latestDate) !== null && yearOf(summary.latestDate)! > yearOf(summary.firstDate)! && (
+                <span className="chip" title={`From ${summary.firstDate} to ${summary.latestDate}`}>
+                  <IconHourglass size={12} className="text-brass-400" />
+                  {yearOf(summary.firstDate)} → {yearOf(summary.latestDate)} · {yearOf(summary.latestDate)! - yearOf(summary.firstDate)!} years
+                </span>
+              )}
+              {summary && summary.totalSeconds >= 60 && (
+                <span className="chip" title={Object.entries(summary.playtime).map(([g, s]) => `${GAMES[g as GameId].shortName}: ${formatDuration(s ?? 0)}`).join(' · ')}>
+                  {formatDuration(summary.totalSeconds)} played
+                </span>
+              )}
               <span className="text-slate-500">· {campaign.name}</span>
             </div>
           </div>
           <div className="flex shrink-0 flex-col items-stretch gap-2.5">
             <button className="btn-primary btn-lg min-w-[220px]" title="Ctrl+L" onClick={launch} disabled={launching || campaign.status === 'concluded'}>
-              <IconPlay size={18} /> {launching ? 'Launching…' : running ? 'Launch again' : 'Launch Game'}
+              <IconPlay size={18} /> {launching ? 'Launching…' : inGame || running ? 'Launch again' : 'Launch Game'}
             </button>
             {next ? (
               <button
@@ -370,6 +427,16 @@ export function Dashboard({
               >
                 Rescan
               </button>
+              {campaign.currentSavePath && (
+                <button
+                  className="btn-ghost px-2.5 py-1.5 text-xs"
+                  onClick={archiveNow}
+                  disabled={archiving}
+                  title="Keep a copy of this save in the launcher's archive (games recycle autosave slots)"
+                >
+                  <IconArchive size={15} /> {archiving ? 'Archiving…' : 'Archive'}
+                </button>
+              )}
               {campaign.currentSavePath && (
                 <button
                   className="btn-ghost px-2.5 py-1.5 text-xs"
@@ -479,7 +546,7 @@ export function Dashboard({
                 Full history →
               </button>
             </div>
-            <Timeline entries={timeline} compact activeIdentity={stats?.identity ?? null} />
+            <Timeline entries={timeline} compact activeIdentity={stats?.identity ?? null} recaps={summary?.eras} />
           </div>
           <div className="panel p-5">
             <h3 className="panel-title mb-3">Recent activity</h3>

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { GAMES, nextGame, type GameId } from '../shared/games';
 import type {
+  ArchivedSave,
   CheckItem,
   ConversionPreflight,
   ConversionStartOptions,
@@ -26,6 +27,7 @@ import { UserError } from './errors';
 import { blocking, placeholderValues } from './launcher';
 import { installManagedOutput, prepareManaged, stageManagedRun, type ManagedPrep } from './converters/managed';
 import type { ConverterStore } from './converters/store';
+import { archiveSave } from './saveArchive';
 
 const MAX_LOG_CHARS = 2_000_000;
 
@@ -36,8 +38,10 @@ interface Prepared {
   managed?: ManagedPrep;
 }
 
-function prepare(db: MegaDb, campaignId: number, store?: ConverterStore): Prepared {
-  const campaign = db.requireCampaign(campaignId);
+function prepare(db: MegaDb, campaignId: number, store?: ConverterStore, saveOverride?: string): Prepared {
+  const stored = db.requireCampaign(campaignId);
+  // During a run the converter reads the archived (frozen) copy of the final save.
+  const campaign = saveOverride ? { ...stored, currentSavePath: saveOverride } : stored;
   const from = campaign.currentGame;
   const to = nextGame(from);
   const checks: CheckItem[] = [];
@@ -188,6 +192,8 @@ export interface ConverterDeps {
   emitOutput: (e: ConverterOutputEvent) => void;
   emitFinished: (e: ConverterFinishedEvent) => void;
   store?: ConverterStore;
+  /** Where final saves are archived before conversion; unset disables archiving (tests). */
+  archiveRoot?: string;
 }
 
 export class ConversionManager {
@@ -203,11 +209,28 @@ export class ConversionManager {
   start(campaignId: number, opts: ConversionStartOptions): { runId: number } {
     const { db } = this.deps;
     if (this.isRunning(campaignId)) throw new UserError('A conversion is already running for this campaign.');
-    const { pre, resolved, outputPath, managed } = prepare(db, campaignId, this.deps.store);
-    if (!pre.canRun || !resolved) {
-      const first = blocking(pre.checks)[0];
-      throw new UserError(first ? `${first.label}: ${first.detail ?? 'failed'}` : 'Conversion is not ready.');
+    const notReady = (p: Prepared) => {
+      const first = blocking(p.pre.checks)[0];
+      return new UserError(first ? `${first.label}: ${first.detail ?? 'failed'}` : 'Conversion is not ready.');
+    };
+    let prepared = prepare(db, campaignId, this.deps.store);
+    if (!prepared.pre.canRun || !prepared.resolved) throw notReady(prepared);
+
+    // Freeze the final save: games recycle autosave slots, and the converter should read
+    // exactly the file the era ended on.
+    let archived: ArchivedSave | null = null;
+    const current = db.requireCampaign(campaignId);
+    if (this.deps.archiveRoot && current.currentSavePath && fs.existsSync(expandHome(current.currentSavePath))) {
+      try {
+        archived = archiveSave(db, this.deps.archiveRoot, current, 'conversion');
+      } catch (e) {
+        throw new UserError(`Could not archive the final save before converting: ${(e as Error).message}`);
+      }
+      prepared = prepare(db, campaignId, this.deps.store, archived.archivedPath);
+      if (!prepared.pre.canRun || !prepared.resolved) throw notReady(prepared);
     }
+    const { pre, managed, outputPath } = prepared;
+    const resolved = prepared.resolved!;
     const from = pre.fromGame;
     const to = pre.toGame;
     const runId = db.startConversionRun(campaignId, from, to, resolved.display, resolved.cwd);
@@ -234,6 +257,7 @@ export class ConversionManager {
       }
       append('system', `# ${managed.configPath}\n${managed.configText.replace(/^/gm, '#   ')}\n`);
     }
+    if (archived) append('system', `# final save archived → ${archived.archivedPath}\n`);
     append('system', `$ ${resolved.display}\n  (cwd: ${resolved.cwd})\n\n`);
     db.addActivity(campaignId, 'convert', `Conversion ${GAMES[from].shortName} → ${GAMES[to].shortName} started`);
 
@@ -246,7 +270,7 @@ export class ConversionManager {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (e) {
-      this.finish(runId, campaignId, { from, to, code: null, error: (e as Error).message, log, outputPath, startedAt, opts, errors, warnings, managed });
+      this.finish(runId, campaignId, { from, to, code: null, error: (e as Error).message, log, outputPath, startedAt, opts, errors, warnings, managed, archived });
       return { runId };
     }
     const entry: Running = { child, campaignId, cancelled: false };
@@ -279,7 +303,7 @@ export class ConversionManager {
             : code !== 0
               ? `Converter exited with code ${code}`
               : null;
-      this.finish(runId, campaignId, { from, to, code, error, log, outputPath, startedAt, opts, errors, warnings, managed });
+      this.finish(runId, campaignId, { from, to, code, error, log, outputPath, startedAt, opts, errors, warnings, managed, archived });
     });
     return { runId };
   }
@@ -325,6 +349,7 @@ export class ConversionManager {
       errors: number;
       warnings: number;
       managed?: ManagedPrep;
+      archived?: ArchivedSave | null;
     },
   ) {
     const { db } = this.deps;
@@ -380,7 +405,7 @@ export class ConversionManager {
         const last = db.latestSnapshot(campaignId, r.from);
         db.advanceCampaign(campaignId, {
           toGame: r.to,
-          finalSavePath: campaign.currentSavePath,
+          finalSavePath: r.archived?.archivedPath ?? campaign.currentSavePath,
           finalStats: last?.stats ?? null,
           newSavePath,
           newCountryName: r.opts.newCountryName,

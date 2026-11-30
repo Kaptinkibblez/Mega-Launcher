@@ -1,6 +1,10 @@
 import type { GameId } from './games';
 import type {
   ActivityEntry,
+  CampaignSummary,
+  ArchivedSave,
+  GameRunState,
+  PlaytimeByGame,
   ConverterDetails,
   ConverterStoreInfo,
   ManagedConverter,
@@ -57,6 +61,12 @@ export interface IpcContract {
   'saves:scan': [[campaignId: number, savePath?: string], ScanResult];
   'saves:latest': [[campaignId: number], string | null];
   'saves:snapshots': [[campaignId: number, limit?: number], SaveSnapshot[]];
+  'saves:archive': [[campaignId: number], ArchivedSave];
+  'saves:archived': [[campaignId: number], ArchivedSave[]];
+  'games:status': [[], GameRunState[]];
+  'campaigns:playtime': [[id: number], PlaytimeByGame];
+  'campaigns:summary': [[id: number], CampaignSummary];
+  'campaigns:exportChronicle': [[id: number], string | null];
   'saves:watch': [[campaignId: number], { watching: boolean; dir: string | null; reason?: string }];
   'saves:unwatch': [[], void];
 
@@ -90,6 +100,7 @@ export interface IpcEvents {
   'convert:finished': ConverterFinishedEvent;
   'saves:detected': SaveDetectedEvent;
   'converters:progress': { stage: string; received?: number; total?: number };
+  'game:status': GameRunState;
   'game:exited': { campaignId: number; game: GameId; code: number | null; signal: string | null; runtimeMs: number; logPath: string };
 }
 export type IpcEventName = keyof IpcEvents;

@@ -16,6 +16,14 @@ A local desktop launcher and command center for Paradox **mega-campaigns** —
 - **Trends at a glance**: each KPI card shows a sparkline of your last 12 saves (hover or arrow keys for exact values) and the
   change since the previous save.
 - **Desktop notifications** when a conversion finishes or a new save appears while you're in-game.
+- **Knows when you're playing**: running games are detected from `/proc` (native builds and Proton alike). You get an
+  *In game* timer, hours played per era, and a warning if you try to convert while the game is still open.
+- **Campaign clock**: "1066 → 1836 · 770 years · 212 h played" across every era.
+- **Save archive**: the final save of every era is copied into the launcher's archive before conversion (games recycle
+  autosave slots), and the converter reads that frozen copy. Any save can be archived by hand.
+- **Era recaps & chronicle export**: History shows each era's in-game span, how every stat changed from first to last save,
+  time played and the archived final save. **Export chronicle** writes the whole saga as one self-contained HTML page (arms,
+  flags, period lettering, stats), with embedded fonts and images and no scripts, ready to keep or share.
 - Fully **offline**. Everything lives in one local SQLite file, with automatic rotating backups.
 
 Stack: Electron 42 · React 18 · TypeScript · Tailwind 3 · better-sqlite3 · Vite.
@@ -105,6 +113,7 @@ StartupWMClass=mega-launcher
 | Backups | `~/.config/mega-launcher/backups/` (daily, before every schema upgrade, and on demand; newest 10 kept) |
 | Game launch logs | `~/.config/mega-launcher/logs/<game>-launch.log` |
 | Window size/position | `~/.config/mega-launcher/window-state.json` |
+| Archived saves | `~/.local/share/mega-launcher/archive/<campaign>/<era>-<game>/…` (override with `MEGA_ARCHIVE_DIR`) |
 
 Backups are consistent SQLite snapshots (`VACUUM INTO`), so they're safe to take while the app runs. Use
 **Settings → System → Back up now** for an extra one. To restore, quit the app and copy a backup over `megacampaign.db`.
@@ -244,21 +253,24 @@ their backend, bundled converters are copied into the writable store on first us
 
 What happens when you press **Convert to [next game]**:
 
-1. **Pre-flight checks**:
+1. **The final save is archived** into `~/.local/share/mega-launcher/archive`. It's a reflink copy on btrfs/XFS, so it's instant
+   and takes no extra space until the files diverge. The converter is given that frozen copy (`{save}` points at it), so an
+   autosave overwriting the slot mid-conversion can't matter. The completed era links to it in History.
+2. **Pre-flight checks**:
    - **store converter**: backend present, Wine available for Windows builds, every required setting filled
    - **custom command**: executable, working directory, output path
 
    The exact command (and `configuration.txt`) is shown before anything runs.
-2. The converter runs with stdout/stderr **streamed live** (stderr in red). You can **cancel**, which stops the whole process group.
-3. Success requires exit code 0 **and** output that this run produced: `output/<name>` for store converters, or the
+3. The converter runs with stdout/stderr **streamed live** (stderr in red). You can **cancel**, which stops the whole process group.
+4. Success requires exit code 0 **and** output that this run produced: `output/<name>` for store converters, or the
    configured output path for custom commands.
-4. On success, in a single transaction:
+5. On success, in a single transaction:
    - the current era is closed with its final stats snapshot;
    - a new era opens for the next game;
    - the output is recorded:
      - a save becomes the campaign save;
      - a mod is added to the next game's mod list, and the campaign waits for its first save (*Awaiting first save*).
-5. On failure **nothing changes**. The full log is kept in **History → Conversions**.
+6. On failure **nothing changes**. The full log is kept in **History → Conversions**.
 
 After a mod-producing conversion: start the new game with the converted mod enabled, save once, then use **Scan latest**.
 
@@ -340,6 +352,8 @@ content is read from the install's `game/` folder.
 | `converters` | store installs: steps, version, folder, backend, source, overrides |
 | `conversion_runs` | command, cwd, exit code, success, error, full log, output path |
 | `activity` | launches, scans, conversions and errors per campaign |
+| `save_archive` | archived saves: original and archive path, reason (era end / manual), size, in-game date |
+| `play_sessions` | detected play sessions per campaign and game (start, last heartbeat) |
 
 Migrations are versioned with `PRAGMA user_version` and run in a transaction, after a backup of the old database.
 A database written by a newer build is refused rather than downgraded. WAL mode and foreign keys are on.
@@ -357,6 +371,9 @@ src/
     launcher.ts    launch preflight, dlc_load.json writer, detached spawn
     converter.ts   conversion runner, output verification, campaign advance
     detect.ts      Steam library / install / save folder detection
+    saveArchive.ts reflink-aware save archive (dedupes unchanged files)
+    gameMonitor.ts /proc scan for running games, play sessions with crash-safe heartbeats
+    chronicle.ts   self-contained HTML chronicle export
     campaignSaves.ts  scan-into-campaign + save-folder watcher (debounced, waits for writes to finish)
     saves/         clausewitz parser, container (zip/binary detection), per-game extractors, worker
     converters/    store (install/import/download), archive extraction, Fronter parsing, headless runs

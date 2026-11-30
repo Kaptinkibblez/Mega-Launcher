@@ -7,6 +7,10 @@ import type {
   ActivityEntry,
   BackupInfo,
   ActivityKind,
+  ArchivedSave,
+  CampaignSummary,
+  EraRecap,
+  PlaytimeByGame,
   Campaign,
   CampaignInput,
   CampaignPatch,
@@ -134,6 +138,28 @@ export const MIGRATIONS: string[] = [
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
   // v5 — per-campaign realm-name lettering override
   `ALTER TABLE campaigns ADD COLUMN title_font TEXT;`,
+  // v6 — archived saves and tracked play sessions
+  `CREATE TABLE save_archive (
+     id            INTEGER PRIMARY KEY AUTOINCREMENT,
+     campaign_id   INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+     game          TEXT NOT NULL,
+     original_path TEXT NOT NULL,
+     archived_path TEXT NOT NULL,
+     reason        TEXT NOT NULL,
+     size_bytes    INTEGER NOT NULL DEFAULT 0,
+     game_date     TEXT,
+     created_at    TEXT NOT NULL
+   );
+   CREATE INDEX idx_archive_campaign ON save_archive(campaign_id, id DESC);
+   CREATE TABLE play_sessions (
+     id          INTEGER PRIMARY KEY AUTOINCREMENT,
+     campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+     game        TEXT NOT NULL,
+     started_at  TEXT NOT NULL,
+     last_seen   TEXT NOT NULL,
+     ended       INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE INDEX idx_sessions_campaign ON play_sessions(campaign_id, game);`,
 ];
 
 const THEME_MODES: ThemeMode[] = ['country', 'custom', 'classic'];
@@ -672,6 +698,97 @@ export class MegaDb {
   }
 
   // ---------------- snapshots ----------------
+
+  // ---------------- save archive ----------------
+
+  addArchivedSave(a: Omit<ArchivedSave, 'id' | 'createdAt'>): ArchivedSave {
+    const info = this.db
+      .prepare(
+        `INSERT INTO save_archive (campaign_id, game, original_path, archived_path, reason, size_bytes, game_date, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(a.campaignId, a.game, a.originalPath, a.archivedPath, a.reason, a.sizeBytes, a.gameDate, now());
+    return this.listArchivedSaves(a.campaignId).find((x) => x.id === Number(info.lastInsertRowid))!;
+  }
+
+  listArchivedSaves(campaignId: number): ArchivedSave[] {
+    return (this.db.prepare('SELECT * FROM save_archive WHERE campaign_id = ? ORDER BY id DESC').all(campaignId) as Row[]).map((r) => ({
+      id: r.id,
+      campaignId: r.campaign_id,
+      game: r.game,
+      originalPath: r.original_path,
+      archivedPath: r.archived_path,
+      reason: r.reason === 'conversion' ? 'conversion' : 'manual',
+      sizeBytes: r.size_bytes,
+      gameDate: r.game_date ?? null,
+      createdAt: r.created_at,
+    }));
+  }
+
+  // ---------------- play sessions ----------------
+
+  startSession(campaignId: number, game: GameId, at = now()): number {
+    const info = this.db
+      .prepare('INSERT INTO play_sessions (campaign_id, game, started_at, last_seen) VALUES (?, ?, ?, ?)')
+      .run(campaignId, game, at, at);
+    return Number(info.lastInsertRowid);
+  }
+
+  touchSession(id: number, at = now()) {
+    this.db.prepare('UPDATE play_sessions SET last_seen = ? WHERE id = ? AND ended = 0').run(at, id);
+  }
+
+  endSession(id: number, at = now()) {
+    this.db.prepare('UPDATE play_sessions SET last_seen = ?, ended = 1 WHERE id = ? AND ended = 0').run(at, id);
+  }
+
+  /** Sessions left open by a crash or power loss end at their last heartbeat. */
+  closeDanglingSessions() {
+    this.db.prepare('UPDATE play_sessions SET ended = 1 WHERE ended = 0').run();
+  }
+
+  /** Seconds played per game for a campaign. */
+  playtime(campaignId: number): PlaytimeByGame {
+    const rows = this.db
+      .prepare(
+        `SELECT game, SUM(MAX(0, strftime('%s', last_seen) - strftime('%s', started_at))) AS secs
+         FROM play_sessions WHERE campaign_id = ? GROUP BY game`,
+      )
+      .all(campaignId) as { game: GameId; secs: number }[];
+    const out: PlaytimeByGame = {};
+    for (const r of rows) out[r.game] = r.secs ?? 0;
+    return out;
+  }
+
+  /** Everything the clock, era recaps and chronicle need, in one pass. */
+  campaignSummary(campaignId: number): CampaignSummary {
+    const playtime = this.playtime(campaignId);
+    const rows = (this.db.prepare('SELECT * FROM save_snapshots WHERE campaign_id = ? ORDER BY id ASC').all(campaignId) as Row[]).map(rowToSnapshot);
+    const dated = rows.filter((r) => r.stats.date);
+    const eras: EraRecap[] = this.listTimeline(campaignId).map((t) => {
+      const mine = rows.filter((r) => r.game === t.game);
+      const datedMine = mine.filter((r) => r.stats.date);
+      return {
+        timelineId: t.id,
+        game: t.game,
+        firstDate: datedMine[0]?.stats.date ?? null,
+        lastDate: datedMine[datedMine.length - 1]?.stats.date ?? null,
+        first: mine[0]?.stats ?? null,
+        last: mine[mine.length - 1]?.stats ?? null,
+        seconds: playtime[t.game] ?? 0,
+        scans: mine.length,
+      };
+    });
+    const archived = this.db.prepare('SELECT COUNT(*) AS n FROM save_archive WHERE campaign_id = ?').get(campaignId) as { n: number };
+    return {
+      playtime,
+      totalSeconds: Object.values(playtime).reduce((a, b) => a + (b ?? 0), 0),
+      firstDate: dated[0]?.stats.date ?? null,
+      latestDate: dated[dated.length - 1]?.stats.date ?? null,
+      eras,
+      archivedSaves: archived.n,
+    };
+  }
 
   addSnapshot(campaignId: number, game: GameId, savePath: string, stats: SaveStats): SaveSnapshot {
     const info = this.db
