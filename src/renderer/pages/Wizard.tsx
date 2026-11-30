@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { GAMES, GAME_IDS, eraLabel, type GameId } from '../../shared/games';
 import type { Campaign, GamePathConfig, ModsByGame } from '../../shared/types';
 import { call } from '../lib/api';
+import { useUnsavedChanges } from '../lib/unsaved';
 import { GamePathForm } from '../components/GamePathForm';
 import { IconCheck } from '../components/Icons';
 import { ModListEditor } from '../components/ModListEditor';
@@ -46,6 +47,7 @@ export function Wizard({ onCreated, onCancel, canCancel }: { onCreated: (c: Camp
   useEffect(() => setPathTab(startingGame), [startingGame]);
 
   const chain = GAME_IDS.slice(GAME_IDS.indexOf(startingGame));
+  useUnsavedChanges('wizard', !busy && (name.trim() !== '' || countryName.trim() !== ''));
   const canNext = step === 0 ? name.trim().length > 0 : step === 1 ? countryName.trim().length > 0 : true;
 
   const finish = async () => {

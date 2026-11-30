@@ -14,7 +14,9 @@ const SOURCE_LABEL: Record<ManagedConverter['source'], string> = { bundled: 'Bun
 export function Converters({ campaignId, home, onOpenSettings }: { campaignId: number | null; home: string; onOpenSettings: () => void }) {
   const toast = useToast();
   const [info, setInfo] = useState<ConverterStoreInfo | null>(null);
-  const [wine, setWine] = useState<{ configured: string | null; detected: string | null } | null>(null);
+  const [wine, setWine] = useState<{ configured: string | null; detected: string | null; ready: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [wineDraft, setWineDraft] = useState('');
   const [busy, setBusy] = useState<{ stage: string; received?: number; total?: number } | null>(null);
   const [details, setDetails] = useState<ConverterDetails | null>(null);
@@ -90,11 +92,63 @@ export function Converters({ campaignId, home, onOpenSettings }: { campaignId: n
     }
   };
 
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    const files = Array.from(e.dataTransfer.files);
+    if (!files.length) return;
+    for (const f of files) {
+      const p = window.mega?.pathForFile(f) ?? '';
+      if (!p) {
+        toast('error', 'Could not read the dropped item', f.name);
+        continue;
+      }
+      await run(`Importing ${f.name}`, () => call('converters:import', p));
+    }
+  };
+
+  const prepareWine = async () => {
+    setPreparing(true);
+    setBusy({ stage: 'Initialising the Wine prefix…' });
+    try {
+      const r = await call('converters:prepareWine');
+      if (r.ok) toast('success', 'Wine is ready', 'Conversions will start immediately now.');
+      else toast('error', 'Wine setup failed', r.log.split('\n').filter(Boolean).slice(-3).join(' · ') || 'See the terminal output.');
+      setWine(await call('converters:wine'));
+    } catch (e) {
+      toast('error', 'Wine setup failed', (e as Error).message);
+    } finally {
+      setPreparing(false);
+      setBusy(null);
+    }
+  };
+
   if (!info) return <div className="text-sm text-slate-500">Loading converter store…</div>;
   const anyWindows = info.converters.some((c) => c.exe.toLowerCase().endsWith('.exe'));
 
   return (
-    <div className="space-y-5">
+    <div
+      className="relative space-y-5"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-ink-950/80 backdrop-blur-sm">
+          <div className="rounded-2xl border-2 border-dashed border-brass-400 px-16 py-12 text-center">
+            <div className="font-display text-2xl text-brass-200">Drop to install</div>
+            <div className="mt-1 text-sm text-slate-400">Converter release archives (.zip, .tar.gz, .7z) or extracted folders</div>
+          </div>
+        </div>
+      )}
       <div className="flex items-end justify-between gap-6">
         <div>
           <h1 className="font-display text-3xl text-slate-100">Converters</h1>
@@ -216,6 +270,16 @@ export function Converters({ campaignId, home, onOpenSettings }: { campaignId: n
             {!(wine?.detected || wine?.configured) && <IconWarn size={16} />}
             {wine?.configured ? `Using ${wine.configured}` : wine?.detected ? `Detected: ${wine.detected}` : 'No Wine found — sudo pacman -S wine (needs [multilib]) or install Proton in Steam.'}
           </div>
+          {(wine?.detected || wine?.configured) && (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-ink-700 bg-ink-950/50 px-3 py-2 text-sm">
+              <span className={wine.ready ? 'text-emerald-300' : 'text-slate-400'}>
+                {wine.ready ? 'Private Wine prefix is ready.' : 'Private Wine prefix not prepared yet — the first conversion would set it up.'}
+              </span>
+              <button className="btn-secondary shrink-0 py-1.5 text-xs" disabled={preparing || !!busy} onClick={prepareWine}>
+                {preparing ? 'Preparing…' : wine.ready ? 'Re-prepare' : 'Prepare Wine'}
+              </button>
+            </div>
+          )}
           <div className="mt-3 flex gap-2">
             <div className="flex-1">
               <PathInput value={wineDraft} onChange={setWineDraft} placeholder="Automatic (system wine, then Proton’s wine)" />
@@ -244,7 +308,7 @@ export function Converters({ campaignId, home, onOpenSettings }: { campaignId: n
             </button>
           </div>
           <p>
-            Import the release <code>.zip</code> exactly as downloaded (e.g. <code>EU4ToVic3-…-win-x64.zip</code>), or a native Linux build you
+            Drag a release onto this page, or import the <code>.zip</code> exactly as downloaded (e.g. <code>EU4ToVic3-…-win-x64.zip</code>), or a native Linux build you
             compiled with the repo’s <code>build_linux.sh</code>. Archives go through{' '}
             {info.tools.bsdtar ? 'bsdtar' : info.tools.unzip ? 'unzip' : 'the built-in unzipper'}
             {!info.tools.sevenZip && !info.tools.bsdtar && ' (.7z needs libarchive or 7zip)'}.

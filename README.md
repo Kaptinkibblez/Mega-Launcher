@@ -13,6 +13,9 @@ A local desktop launcher and command center for Paradox **mega-campaigns** —
   Binary/ironman saves fall back to file metadata only.
 - **Save-folder watching**: while the command center is open, new saves are detected (inotify). You get a
   *New save detected → Scan now* banner, or opt in to auto-scan per campaign. KPI cards show the change since the previous save.
+- **Trends at a glance**: each KPI card shows a sparkline of your last 12 saves (hover or arrow keys for exact values) and the
+  change since the previous save.
+- **Desktop notifications** when a conversion finishes or a new save appears while you're in-game.
 - Fully **offline**. Everything lives in one local SQLite file, with automatic rotating backups.
 
 Stack: Electron 42 · React 18 · TypeScript · Tailwind 3 · better-sqlite3 · Vite.
@@ -192,7 +195,7 @@ Converters live **inside the launcher**: a managed store at `~/.local/share/mega
 | **Bundled with the launcher** | archives shipped inside the AppImage/deb (see below), installed with one click |
 | **Download latest from GitHub…** | opt-in. Fetches the newest release from github.com/ParadoxGameConverters, preferring a Linux build, otherwise `win-x64.zip`. This is the only network feature, and it asks before connecting |
 
-Each converter is unpacked into its own folder in the store. Executable bits that zips lose are restored, the layout is
+You can also **drag archives or folders onto the Converters page**. Each converter is unpacked into its own folder in the store. Executable bits that zips lose are restored, the layout is
 inspected (`Configuration/fronter-configuration.txt`, the backend `…Converter[.exe]`, `version.txt`), and the first
 converter for a step is selected automatically. Each step (CK3→EU4, EU4→Vic3, Vic3→HOI4) uses either a store converter or a
 **custom command**, which keeps the original Settings fields.
@@ -217,6 +220,8 @@ ParadoxGameConverters currently publish **Windows builds only**. The launcher ru
 prefix inside the store (`converters/.wineprefix`, `WINEDEBUG=-all`), so your other Wine setups are untouched. Paths in
 `configuration.txt` are written as `Z:\…` for Wine. Wine is found automatically: system `wine`, otherwise the wine binary
 inside a Steam Proton install (Proton Experimental preferred). You can also set a path on the Converters page.
+Wine's Mono/Gecko installer pop-ups are disabled for converter runs. **Prepare Wine** initialises the private prefix ahead
+of time (`wineboot -u`), so the first conversion doesn't sit silently for a minute while Wine sets itself up.
 
 ```bash
 sudo pacman -S wine            # needs [multilib]; or just have Proton installed in Steam
@@ -351,6 +356,18 @@ tests/           vitest: parser, containers, command line; *.electron.test.ts: D
 
 The renderer runs sandboxed with `contextIsolation` and no Node access. It talks to the main process only through the typed
 IPC allow-list in `preload.ts`.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+1` … `Ctrl+5` | Command Center, History, Campaigns, Converters, Settings |
+| `Ctrl+6` | New campaign |
+| `Ctrl+L` | Launch the current game (Command Center) |
+| `Ctrl+Shift+S` | Scan the newest save (Command Center) |
+| `Esc` | Close a dialog |
+
+Leaving Settings, the campaign editor or a half-filled wizard with unsaved edits asks before discarding them.
 
 ## Tests
 

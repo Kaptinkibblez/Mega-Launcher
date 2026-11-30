@@ -3,6 +3,7 @@ import { GAMES, eraLabel } from '../../shared/games';
 import type { Campaign, HeraldryInfo, ModsByGame, ThemeMode } from '../../shared/types';
 import { CLASSIC_ACCENT } from '../lib/theme';
 import { call } from '../lib/api';
+import { useUnsavedChanges } from '../lib/unsaved';
 import { timeAgo } from '../lib/format';
 import { IconPlus, IconTrash } from '../components/Icons';
 import { Modal } from '../components/Modal';
@@ -45,6 +46,21 @@ export function Campaigns({
       mods: active.mods,
     });
   }, [active?.id, active?.updatedAt]);
+
+  const dirty =
+    !!active &&
+    !!form &&
+    (form.name !== active.name ||
+      form.countryName !== active.countryName ||
+      form.countryTag !== active.countryTag ||
+      form.emblemPath !== (active.emblemPath ?? '') ||
+      form.notes !== active.notes ||
+      form.syncIdentity !== active.syncIdentity ||
+      form.autoScan !== active.autoScan ||
+      form.themeMode !== active.themeMode ||
+      (form.themeMode === 'custom' && form.themeColor !== (active.themeColor ?? '')) ||
+      JSON.stringify(form.mods) !== JSON.stringify(active.mods));
+  useUnsavedChanges('campaign-editor', dirty);
 
   const save = async () => {
     if (!active || !form) return;

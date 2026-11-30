@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GAMES, eraLabel, nextGame } from '../../shared/games';
 import type { ActivityEntry, Campaign, CheckItem, HeraldryInfo, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
 import { HouseSeal, RealmEmblem } from '../components/Heraldry';
@@ -45,6 +45,7 @@ export function Dashboard({
   const toast = useToast();
   const [snapshot, setSnapshot] = useState<SaveSnapshot | null>(null);
   const [previous, setPrevious] = useState<SaveSnapshot | null>(null);
+  const [trend, setTrend] = useState<SaveSnapshot['stats'][]>([]);
   const [detected, setDetected] = useState<SaveDetectedEvent | null>(null);
   const [watch, setWatch] = useState<{ watching: boolean; dir: string | null; reason?: string } | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
@@ -71,6 +72,15 @@ export function Dashboard({
     setSnapshot(latest);
     // Trend baseline: the previous scan of a *different* save (rescans of the same file show no change).
     setPrevious(sameGame.find((s) => latest && s.id !== latest.id && s.stats.fileModified !== latest.stats.fileModified) ?? null);
+    // one point per distinct save (rescans of the same file don't add points), oldest → newest
+    const seen = new Set<string>();
+    const distinct = sameGame.filter((s) => {
+      const k = `${s.savePath}|${s.stats.fileModified}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    setTrend(distinct.slice(0, 12).reverse().map((s) => s.stats));
     setTimeline(tl);
     setActivity(act);
     setEmblem(emb);
@@ -195,6 +205,28 @@ export function Dashboard({
     }
   };
 
+  // Ctrl+L launch · Ctrl+Shift+S scan newest save (ignored while a dialog is open or typing)
+  const launchRef = useRef(launch);
+  const scanLatestRef = useRef(scanLatest);
+  launchRef.current = launch;
+  scanLatestRef.current = scanLatest;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || document.querySelector('.fixed.inset-0')) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key.toLowerCase() === 'l' && !e.shiftKey) {
+        e.preventDefault();
+        void launchRef.current();
+      } else if (e.key.toLowerCase() === 's' && e.shiftKey) {
+        e.preventDefault();
+        void scanLatestRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const stats = snapshot?.stats ?? null;
   const status = STATUS_LABEL[campaign.status];
   const ready = campaign.status === 'ready_to_convert';
@@ -266,7 +298,7 @@ export function Dashboard({
             </div>
           </div>
           <div className="flex shrink-0 flex-col items-stretch gap-2.5">
-            <button className="btn-primary btn-lg min-w-[220px]" onClick={launch} disabled={launching || campaign.status === 'concluded'}>
+            <button className="btn-primary btn-lg min-w-[220px]" title="Ctrl+L" onClick={launch} disabled={launching || campaign.status === 'concluded'}>
               <IconPlay size={18} /> {launching ? 'Launching…' : running ? 'Launch again' : 'Launch Game'}
             </button>
             {next ? (
@@ -316,7 +348,7 @@ export function Dashboard({
       )}
 
       {/* ---------- stats ---------- */}
-      <StatGrid stats={stats} previous={previous?.stats ?? null} />
+      <StatGrid stats={stats} previous={previous?.stats ?? null} trend={trend} />
 
       <div className="grid grid-cols-12 gap-5">
         {/* ---------- save panel ---------- */}
@@ -331,7 +363,7 @@ export function Dashboard({
               <button className="btn-ghost px-2.5 py-1.5 text-xs" onClick={chooseSave} disabled={scanning}>
                 <IconFile size={15} /> Choose…
               </button>
-              <button className="btn-ghost px-2.5 py-1.5 text-xs" onClick={scanLatest} disabled={scanning}>
+              <button className="btn-ghost px-2.5 py-1.5 text-xs" title="Ctrl+Shift+S" onClick={scanLatest} disabled={scanning}>
                 <IconScan size={15} /> Scan latest
               </button>
               <button

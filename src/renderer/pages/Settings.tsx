@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { GAMES, GAME_IDS, type GameId } from '../../shared/games';
 import type { BackupInfo, CheckItem, GamePathConfig, SystemInfo } from '../../shared/types';
 import { call } from '../lib/api';
+import { useUnsavedChanges } from '../lib/unsaved';
 import { formatBytes, formatDateTime, tildify } from '../lib/format';
 import { Checks } from '../components/Checks';
 import { GamePathForm } from '../components/GamePathForm';
@@ -34,7 +35,8 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
     call('system:backups').then(setBackups);
   }, []);
 
-  const dirty = (g: GameId) => configs[g] && JSON.stringify(configs[g]) !== saved[g];
+  const dirty = (g: GameId) => !!configs[g] && JSON.stringify(configs[g]) !== saved[g];
+  useUnsavedChanges('settings', GAME_IDS.some(dirty));
 
   const save = async (g: GameId) => {
     try {

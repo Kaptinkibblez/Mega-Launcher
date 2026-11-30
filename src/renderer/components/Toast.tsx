@@ -15,13 +15,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const push = useCallback((kind: Kind, title: string, body?: string) => {
     const id = Date.now() + Math.random();
-    setItems((xs) => [...xs.slice(-3), { id, kind, title, body }]);
+    setItems((xs) => [...xs.slice(-2), { id, kind, title, body }]);
     setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), kind === 'error' ? 9000 : 4500);
   }, []);
   return (
     <Ctx.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed bottom-5 left-[264px] z-[100] flex w-[420px] flex-col gap-2">
+      <div className="pointer-events-none fixed bottom-4 left-4 z-[100] flex w-[360px] flex-col gap-2">
         {items.map((t) => (
           <div
             key={t.id}

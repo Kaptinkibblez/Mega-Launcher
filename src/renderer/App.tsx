@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { GAMES } from '../shared/games';
 import type { Campaign, SaveIdentity, TimelineEntry } from '../shared/types';
 import { applyTheme } from './lib/theme';
+import { useUnsavedApi } from './lib/unsaved';
+import { Modal } from './components/Modal';
 import { MiniCrest, useHeraldry } from './components/Heraldry';
 import { call, hasBridge } from './lib/api';
 import { IconCommand, IconConvert, IconFlag, IconHistory, IconPlus, IconSettings } from './components/Icons';
@@ -27,10 +29,11 @@ function readActive(): number | null {
   }
 }
 
-function NavButton({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: ReactNode; label: string }) {
+function NavButton({ active, onClick, icon, label, shortcut }: { active: boolean; onClick: () => void; icon: ReactNode; label: string; shortcut?: string }) {
   return (
     <button
       onClick={onClick}
+      title={shortcut}
       className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
         active ? 'bg-ink-800 text-brass-200 shadow-[inset_2px_0_0_#d4a53c]' : 'text-slate-400 hover:bg-ink-850 hover:text-slate-100'
       }`}
@@ -48,6 +51,33 @@ export default function App() {
   const [view, setView] = useState<View>('dashboard');
   const [home, setHome] = useState('');
   const [identity, setIdentity] = useState<SaveIdentity | null>(null);
+  const unsaved = useUnsavedApi();
+  const [pendingNav, setPendingNav] = useState<(() => void) | null>(null);
+
+  /** Run a navigation, asking first if a page holds unsaved edits. */
+  const guard = useCallback(
+    (fn: () => void) => {
+      if (unsaved.isDirty()) setPendingNav(() => fn);
+      else fn();
+    },
+    [unsaved],
+  );
+  const go = useCallback((v: View) => guard(() => setView(v)), [guard]);
+
+  // Ctrl+1…6 jump between sections
+  useEffect(() => {
+    const order: View[] = ['dashboard', 'history', 'campaigns', 'converters', 'settings', 'wizard'];
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || document.querySelector('.fixed.inset-0')) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= order.length) {
+        e.preventDefault();
+        go(order[n - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [go]);
 
   const active = campaigns?.find((c) => c.id === activeId) ?? null;
 
@@ -92,6 +122,11 @@ export default function App() {
   );
   const realmColor = heraldry?.color ?? prevHeraldry?.color ?? null;
   const realmColor2 = heraldry?.color ? heraldry.color2 : (prevHeraldry?.color2 ?? null);
+
+  // Window title names the realm and era (shows in the taskbar / alt-tab).
+  useEffect(() => {
+    document.title = active ? `${active.countryName || active.name} · ${GAMES[active.currentGame].era} — Mega Launcher` : 'Mega Launcher';
+  }, [active?.countryName, active?.name, active?.currentGame]);
 
   // Dress the whole launcher in the realm's colours.
   useEffect(() => {
@@ -150,11 +185,11 @@ export default function App() {
           <div className="-mt-1 text-[10px] uppercase tracking-[0.42em] text-slate-500">Launcher</div>
         </div>
         <nav className="space-y-1">
-          <NavButton active={effectiveView === 'dashboard'} onClick={() => setView('dashboard')} icon={<IconCommand />} label="Command Center" />
-          <NavButton active={effectiveView === 'history'} onClick={() => setView('history')} icon={<IconHistory />} label="History" />
-          <NavButton active={effectiveView === 'campaigns'} onClick={() => setView('campaigns')} icon={<IconFlag />} label="Campaigns" />
-          <NavButton active={effectiveView === 'converters'} onClick={() => setView('converters')} icon={<IconConvert />} label="Converters" />
-          <NavButton active={effectiveView === 'settings'} onClick={() => setView('settings')} icon={<IconSettings />} label="Settings" />
+          <NavButton active={effectiveView === 'dashboard'} onClick={() => go('dashboard')} icon={<IconCommand />} label="Command Center" shortcut="Ctrl+1" />
+          <NavButton active={effectiveView === 'history'} onClick={() => go('history')} icon={<IconHistory />} label="History" shortcut="Ctrl+2" />
+          <NavButton active={effectiveView === 'campaigns'} onClick={() => go('campaigns')} icon={<IconFlag />} label="Campaigns" shortcut="Ctrl+3" />
+          <NavButton active={effectiveView === 'converters'} onClick={() => go('converters')} icon={<IconConvert />} label="Converters" shortcut="Ctrl+4" />
+          <NavButton active={effectiveView === 'settings'} onClick={() => go('settings')} icon={<IconSettings />} label="Settings" shortcut="Ctrl+5" />
         </nav>
 
         {campaigns.length > 0 && (
@@ -173,8 +208,11 @@ export default function App() {
               className="input text-sm"
               value={activeId ?? ''}
               onChange={(e) => {
-                setActiveId(Number(e.target.value));
-                if (view === 'wizard') setView('dashboard');
+                const id = Number(e.target.value);
+                guard(() => {
+                  setActiveId(id);
+                  if (view === 'wizard') setView('dashboard');
+                });
               }}
             >
               {campaigns.map((c) => (
@@ -186,7 +224,7 @@ export default function App() {
           </div>
         )}
         <div className="mt-auto space-y-3">
-          <button className="btn-secondary w-full" onClick={() => setView('wizard')}>
+          <button className="btn-secondary w-full" onClick={() => go('wizard')}>
             <IconPlus size={16} /> New campaign
           </button>
           <div className="px-3 text-[10px] leading-relaxed text-slate-600">CK3 → EU4 → Vic3 → HOI4 · offline · local SQLite</div>
@@ -198,7 +236,7 @@ export default function App() {
         {effectiveView === 'wizard' && (
           <Wizard
             canCancel={!noCampaigns}
-            onCancel={() => setView('dashboard')}
+            onCancel={() => go('dashboard')}
             onCreated={async (c) => {
               await refresh();
               setActiveId(c.id);
@@ -213,17 +251,43 @@ export default function App() {
             home={home}
             heraldry={heraldry}
             onChanged={refresh}
-            onNavigate={(v) => setView(v)}
+            onNavigate={(v) => go(v)}
           />
         )}
         {effectiveView === 'history' && active && <History campaign={active} />}
         {effectiveView === 'campaigns' && (
-          <Campaigns campaigns={campaigns} activeId={activeId} onSelect={setActiveId} onNew={() => setView('wizard')} onChanged={refresh} heraldry={heraldry} />
+          <Campaigns campaigns={campaigns} activeId={activeId} onSelect={(id) => guard(() => setActiveId(id))} onNew={() => go('wizard')} onChanged={refresh} heraldry={heraldry} />
         )}
         {effectiveView === 'settings' && <Settings initialGame={active?.currentGame} />}
-        {effectiveView === 'converters' && <Converters campaignId={active?.id ?? null} home={home} onOpenSettings={() => setView('settings')} />}
+        {effectiveView === 'converters' && <Converters campaignId={active?.id ?? null} home={home} onOpenSettings={() => go('settings')} />}
         </ErrorBoundary>
       </main>
+      {pendingNav && (
+        <Modal
+          title="Discard unsaved changes?"
+          onClose={() => setPendingNav(null)}
+          footer={
+            <>
+              <button className="btn-secondary" onClick={() => setPendingNav(null)}>
+                Keep editing
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => {
+                  const fn = pendingNav;
+                  setPendingNav(null);
+                  unsaved.clear();
+                  fn();
+                }}
+              >
+                Discard
+              </button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-300">This page has edits that haven’t been saved yet.</p>
+        </Modal>
+      )}
     </div>
   );
 }

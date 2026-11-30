@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import type { IpcChannel, IpcEventName, MegaApi } from '../shared/ipc';
 
 const CHANNELS: IpcChannel[] = [
@@ -39,6 +39,7 @@ const CHANNELS: IpcChannel[] = [
   'converters:overrides',
   'converters:wine',
   'converters:setWine',
+  'converters:prepareWine',
   'system:backup',
   'system:backups',
 ];
@@ -54,6 +55,13 @@ const api: MegaApi = {
     const listener = (_e: IpcRendererEvent, payload: unknown) => cb(payload as never);
     ipcRenderer.on(event, listener);
     return () => ipcRenderer.removeListener(event, listener);
+  },
+  pathForFile(file) {
+    try {
+      return webUtils.getPathForFile(file as File);
+    } catch {
+      return '';
+    }
   },
 };
 

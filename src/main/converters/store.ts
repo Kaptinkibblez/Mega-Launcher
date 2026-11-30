@@ -10,6 +10,7 @@
  * (system wine, or the wine shipped inside a Steam Proton install). Native Linux builds
  * (e.g. compiled with the repos' build_linux.sh) run directly.
  */
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -343,6 +344,55 @@ export class ConverterStore {
   winePrefix(): string {
     return path.join(this.dir, '.wineprefix');
   }
+
+  /** Has the private prefix been initialised with the current Wine? */
+  wineReady(): boolean {
+    const w = this.wine();
+    return !!w && this.deps.db.getSetting('wine_prefix_ready') === w.wine && fs.existsSync(path.join(this.winePrefix(), 'system.reg'));
+  }
+
+  /**
+   * Create/upgrade the private Wine prefix up front (wineboot -u). The first boot takes a
+   * minute or so; doing it here keeps the first conversion from looking frozen.
+   */
+  prepareWine(onProgress?: ProgressFn): Promise<{ ok: boolean; log: string }> {
+    const w = this.wine();
+    if (!w) return Promise.reject(new UserError('No Wine found — install wine (sudo pacman -S wine) or Proton in Steam.'));
+    fs.mkdirSync(this.winePrefix(), { recursive: true });
+    onProgress?.({ stage: 'Initialising the Wine prefix (first time can take a minute)…' });
+    return new Promise((resolve) => {
+      const child = spawn(w.wine, ['wineboot', '-u'], { env: { ...process.env, ...wineEnv(this.winePrefix()) }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let log = '';
+      const add = (d: Buffer) => {
+        log = (log + d.toString()).slice(-20000);
+      };
+      child.stdout.on('data', add);
+      child.stderr.on('data', add);
+      const timer = setTimeout(() => child.kill('SIGKILL'), 5 * 60_000);
+      child.on('error', (e) => {
+        clearTimeout(timer);
+        resolve({ ok: false, log: e.message });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const ok = code === 0 && fs.existsSync(path.join(this.winePrefix(), 'system.reg'));
+        if (ok) this.deps.db.setSetting('wine_prefix_ready', w.wine);
+        resolve({ ok, log });
+      });
+    });
+  }
+}
+
+/**
+ * Environment for running converters under Wine: private prefix, quiet logs, and no
+ * Mono/Gecko installer pop-ups or menu entries (the converters need neither).
+ */
+export function wineEnv(prefix: string): Record<string, string> {
+  return {
+    WINEPREFIX: prefix,
+    WINEDEBUG: '-all',
+    WINEDLLOVERRIDES: 'mscoree,mshtml=;winemenubuilder.exe=d',
+  };
 }
 
 export function defaultStoreDir(): string {

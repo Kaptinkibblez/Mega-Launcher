@@ -204,6 +204,29 @@ describe('converter store', () => {
     expect(db.requireCampaign(campaign.id).mods.vic3).toEqual(['mod/Kalmar.mod']);
   });
 
+  it('prepares the private Wine prefix once and stops warning about it', async () => {
+    const { dir, db, campaign, store } = setup();
+    const zip = path.join(dir, 'EU4ToVic3-0.9Iasi-win-x64.zip');
+    fs.writeFileSync(zip, releaseZip('EU4ToVic3Converter.exe'));
+    const wine = path.join(dir, 'fakewine');
+    fs.writeFileSync(
+      wine,
+      '#!/bin/sh\nif [ "$1" = wineboot ]; then echo "overrides=$WINEDLLOVERRIDES"; mkdir -p "$WINEPREFIX"; touch "$WINEPREFIX/system.reg"; exit 0; fi\nexec sh "$1"\n',
+      { mode: 0o755 },
+    );
+    db.setSetting('wine_path', wine);
+    await store.install(zip, 'imported');
+    expect(store.wineReady()).toBe(false);
+    expect(conversionPreflight(db, campaign.id, store).checks.some((c) => /not prepared/.test(c.label))).toBe(true);
+    const stages: string[] = [];
+    const r = await store.prepareWine((p) => stages.push(p.stage));
+    expect(r.ok).toBe(true);
+    expect(r.log).toContain('overrides=mscoree,mshtml=;winemenubuilder.exe=d'); // no Mono/Gecko pop-ups
+    expect(stages[0]).toMatch(/Initialising/);
+    expect(store.wineReady()).toBe(true);
+    expect(conversionPreflight(db, campaign.id, store).checks.some((c) => /not prepared/.test(c.label))).toBe(false);
+  });
+
   it('blocks Windows builds when no wine is available', async () => {
     const { dir, db, campaign, store } = setup();
     const zip = path.join(dir, 'EU4ToVic3-win-x64.zip');

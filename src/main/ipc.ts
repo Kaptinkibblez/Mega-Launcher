@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, net, shell, app } from 'electron';
+import { BrowserWindow, dialog, ipcMain, net, Notification, shell, app } from 'electron';
 import { archiveKind } from './converters/archive';
 import { converterDetails } from './converters/managed';
 import { ConverterStore, detectWine } from './converters/store';
@@ -31,6 +31,20 @@ function handle<C extends IpcChannel>(channel: C, fn: Handler<C>) {
   });
 }
 
+/** Desktop notification, only when the launcher isn't the focused window (e.g. you're in-game). */
+function notifyIfAway(title: string, body: string) {
+  if (BrowserWindow.getFocusedWindow() || !Notification.isSupported()) return;
+  const n = new Notification({ title: `Mega Launcher — ${title}`, body, silent: false });
+  n.on('click', () => {
+    const w = BrowserWindow.getAllWindows()[0];
+    if (w) {
+      if (w.isMinimized()) w.restore();
+      w.focus();
+    }
+  });
+  n.show();
+}
+
 function broadcast<E extends IpcEventName>(event: E, payload: IpcEvents[E]) {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(event, payload);
 }
@@ -56,8 +70,11 @@ export function registerIpc(
     fetch: (input, init) => net.fetch(input as string, init),
   });
   const progress = (p: { stage: string; received?: number; total?: number }) => broadcast('converters:progress', p);
-  const wineInfo = () => ({ configured: db.getSetting('wine_path'), detected: detectWine(null)?.label ?? null });
-  const watcher = new SaveWatcher(db, (e) => broadcast('saves:detected', e));
+  const wineInfo = () => ({ configured: db.getSetting('wine_path'), detected: detectWine(null)?.label ?? null, ready: store.wineReady() });
+  const watcher = new SaveWatcher(db, (e) => {
+    broadcast('saves:detected', e);
+    notifyIfAway(e.autoScanned ? 'Save scanned' : 'New save detected', path.basename(e.path));
+  });
   const heraldry = new HeraldryService(db);
   const conversions = new ConversionManager({
     db,
@@ -65,6 +82,7 @@ export function registerIpc(
     store,
     emitFinished: (e) => {
       broadcast('convert:finished', e);
+      notifyIfAway(e.success ? 'Conversion complete' : 'Conversion failed', e.summary);
       // the campaign may now be in a different game with a different save folder
       if (e.advanced) {
         watcher.unwatch();
@@ -247,6 +265,7 @@ export function registerIpc(
     return converterDetails(db, store, id, campaignId ? db.getCampaign(campaignId) : null);
   });
   handle('converters:wine', () => wineInfo());
+  handle('converters:prepareWine', () => store.prepareWine(progress));
   handle('converters:setWine', (winePath) => {
     if (winePath && !fs.existsSync(expandHome(winePath))) throw new UserError(`Not found: ${winePath}`);
     db.setSetting('wine_path', winePath ? expandHome(winePath) : null);

@@ -73,8 +73,9 @@ export interface IpcContract {
   'converters:select': [[game: GameId, id: number | null], void];
   'converters:details': [[id: number, campaignId: number | null], ConverterDetails];
   'converters:overrides': [[id: number, overrides: Record<string, string>, campaignId: number | null], ConverterDetails];
-  'converters:wine': [[], { configured: string | null; detected: string | null }];
-  'converters:setWine': [[winePath: string | null], { configured: string | null; detected: string | null }];
+  'converters:wine': [[], { configured: string | null; detected: string | null; ready: boolean }];
+  'converters:setWine': [[winePath: string | null], { configured: string | null; detected: string | null; ready: boolean }];
+  'converters:prepareWine': [[], { ok: boolean; log: string }];
   'system:backup': [[], BackupInfo];
   'system:backups': [[], BackupInfo[]];
 }
@@ -96,6 +97,8 @@ export type IpcEventName = keyof IpcEvents;
 export interface MegaApi {
   invoke<C extends IpcChannel>(channel: C, ...args: IpcArgs<C>): Promise<IpcResult<C>>;
   on<E extends IpcEventName>(event: E, cb: (payload: IpcEvents[E]) => void): () => void;
+  /** Absolute path of a file dropped onto the window (Electron removed File.path). */
+  pathForFile(file: unknown): string;
 }
 
 /** Errors thrown in main are serialized with this prefix so the renderer can show a clean message. */

@@ -19,7 +19,7 @@ import {
   type FronterContext,
   type FronterFieldDef,
 } from './fronter';
-import type { ConverterStore } from './store';
+import { wineEnv, type ConverterStore } from './store';
 
 const SHORT: Record<GameId, string> = { ck3: 'CK3', eu4: 'EU4', vic3: 'Vic3', hoi4: 'HoI4' };
 
@@ -116,9 +116,15 @@ export function prepareManaged(db: MegaDb, store: ConverterStore, campaign: Camp
       });
     } else {
       checks.push({ ok: true, label: 'Runs through Wine', detail: wine.label });
-      env.WINEPREFIX = store.winePrefix();
-      env.WINEDEBUG = '-all';
-      env.WINEDLLOVERRIDES = 'winemenubuilder.exe=d';
+      if (!store.wineReady()) {
+        checks.push({
+          ok: true,
+          severity: 'warning',
+          label: 'Wine prefix not prepared yet',
+          detail: 'The first run sets Wine up and can sit quietly for a minute. “Prepare Wine” on the Converters page does this ahead of time.',
+        });
+      }
+      Object.assign(env, wineEnv(store.winePrefix()));
       resolved = { env, file: wine.wine, args: [c.exe], cwd: backendDir, display: displayCommand(env, wine.wine, [c.exe]) };
     }
   } else if (fs.existsSync(c.exe)) {
