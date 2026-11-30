@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GAMES, eraLabel, nextGame } from '../../shared/games';
-import type { ActivityEntry, Campaign, CheckItem, SaveSnapshot, TimelineEntry } from '../../shared/types';
+import type { ActivityEntry, Campaign, CheckItem, SaveDetectedEvent, SaveSnapshot, TimelineEntry } from '../../shared/types';
 import { call, on } from '../lib/api';
-import { basename, formatBytes, timeAgo } from '../lib/format';
+import { basename, formatBytes, tildify, timeAgo } from '../lib/format';
 import { ChainProgress } from '../components/ChainProgress';
 import { Checks } from '../components/Checks';
 import { ConvertModal } from '../components/ConvertModal';
@@ -41,6 +41,9 @@ export function Dashboard({
 }) {
   const toast = useToast();
   const [snapshot, setSnapshot] = useState<SaveSnapshot | null>(null);
+  const [previous, setPrevious] = useState<SaveSnapshot | null>(null);
+  const [detected, setDetected] = useState<SaveDetectedEvent | null>(null);
+  const [watch, setWatch] = useState<{ watching: boolean; dir: string | null; reason?: string } | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [emblem, setEmblem] = useState<string | null>(null);
@@ -55,13 +58,16 @@ export function Dashboard({
 
   const load = useCallback(async () => {
     const [snaps, tl, act, emb] = await Promise.all([
-      call('saves:snapshots', campaign.id, 1),
+      call('saves:snapshots', campaign.id, 25),
       call('campaigns:timeline', campaign.id),
       call('campaigns:activity', campaign.id, 12),
       call('campaigns:emblem', campaign.id),
     ]);
-    const latest = snaps[0] ?? null;
-    setSnapshot(latest && latest.game === campaign.currentGame ? latest : null);
+    const sameGame = snaps.filter((s) => s.game === campaign.currentGame);
+    const latest = sameGame[0] ?? null;
+    setSnapshot(latest);
+    // Trend baseline: the previous scan of a *different* save (rescans of the same file show no change).
+    setPrevious(sameGame.find((s) => latest && s.id !== latest.id && s.stats.fileModified !== latest.stats.fileModified) ?? null);
     setTimeline(tl);
     setActivity(act);
     setEmblem(emb);
@@ -70,6 +76,28 @@ export function Dashboard({
   useEffect(() => {
     load().catch((e) => toast('error', 'Could not load dashboard', e.message));
   }, [load, campaign.updatedAt, toast]);
+
+  // Watch the current game's save folder while the dashboard is open.
+  useEffect(() => {
+    let alive = true;
+    setDetected(null);
+    call('saves:watch', campaign.id).then((w) => alive && setWatch(w), () => {});
+    const off = on('saves:detected', (e) => {
+      if (e.campaignId !== campaign.id) return;
+      if (e.autoScanned) {
+        setDetected(null);
+        toast('success', `Auto-scanned ${basename(e.path)}`);
+        onChanged();
+      } else {
+        setDetected(e);
+      }
+    });
+    return () => {
+      alive = false;
+      off();
+      void call('saves:unwatch').catch(() => {});
+    };
+  }, [campaign.id, campaign.currentGame, campaign.status, onChanged, toast]);
 
   useEffect(
     () =>
@@ -88,6 +116,7 @@ export function Dashboard({
 
   const scan = async (path?: string) => {
     setScanning(true);
+    setDetected(null);
     try {
       const res = await call('saves:scan', campaign.id, path);
       if (!res.ok) {
@@ -233,14 +262,37 @@ export function Dashboard({
         </div>
       </section>
 
+      {/* ---------- new save banner ---------- */}
+      {detected && !scanning && (
+        <div className="panel flex items-center gap-4 border-sky-800/70 bg-sky-950/30 px-5 py-3">
+          <IconScan className="shrink-0 text-sky-300" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm text-slate-100">New save detected</div>
+            <div className="truncate font-mono text-xs text-slate-400" title={detected.path}>
+              {basename(detected.path)} · written {timeAgo(detected.modified)}
+            </div>
+          </div>
+          <button className="btn-primary py-1.5 text-sm" onClick={() => scan(detected.path)}>
+            Scan now
+          </button>
+          <button className="btn-ghost py-1.5 text-sm" onClick={() => setDetected(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* ---------- stats ---------- */}
-      <StatGrid stats={stats} />
+      <StatGrid stats={stats} previous={previous?.stats ?? null} />
 
       <div className="grid grid-cols-12 gap-5">
         {/* ---------- save panel ---------- */}
-        <section className="panel col-span-7 p-5">
+        <section className="panel relative col-span-7 overflow-hidden p-5">
+          {scanning && <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-gradient-to-r from-transparent via-brass-400 to-transparent" />}
           <div className="flex items-center justify-between">
-            <h3 className="panel-title">Current save</h3>
+            <h3 className="panel-title">
+              Current save
+              {scanning && <span className="ml-3 normal-case tracking-normal text-brass-300">Reading save…</span>}
+            </h3>
             <div className="flex gap-1.5">
               <button className="btn-ghost px-2.5 py-1.5 text-xs" onClick={chooseSave} disabled={scanning}>
                 <IconFile size={15} /> Choose…
@@ -267,8 +319,11 @@ export function Dashboard({
           </div>
           {campaign.currentSavePath ? (
             <div className="mt-3">
-              <div className="selectable break-all font-mono text-[13px] text-slate-200">
-                {campaign.currentSavePath.startsWith(home) ? '~' + campaign.currentSavePath.slice(home.length) : campaign.currentSavePath}
+              <div className="selectable truncate font-mono text-[15px] text-slate-100" title={campaign.currentSavePath}>
+                {basename(campaign.currentSavePath)}
+              </div>
+              <div className="selectable truncate font-mono text-xs text-slate-500" title={campaign.currentSavePath}>
+                {tildify(campaign.currentSavePath.slice(0, campaign.currentSavePath.length - basename(campaign.currentSavePath).length - 1), home)}
               </div>
               {stats ? (
                 <div className="mt-3 flex flex-wrap gap-1.5">
@@ -312,7 +367,31 @@ export function Dashboard({
               ))}
             </div>
           )}
-          <div className="mt-4 flex items-center justify-between border-t border-ink-700/70 pt-4">
+          <div className="mt-4 flex items-center justify-between gap-4 border-t border-ink-700/70 pt-4 text-xs">
+            <span className="flex min-w-0 items-center gap-2 text-slate-500" title={watch?.dir ?? undefined}>
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${watch?.watching ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+              <span className="truncate">
+                {watch?.watching ? 'Watching save folder for new saves' : `Not watching: ${watch?.reason ?? '…'}`}
+              </span>
+            </span>
+            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-slate-400">
+              <input
+                type="checkbox"
+                className="accent-brass-500"
+                checked={campaign.autoScan}
+                onChange={async (e) => {
+                  try {
+                    await call('campaigns:update', campaign.id, { autoScan: e.target.checked });
+                    onChanged();
+                  } catch (err) {
+                    toast('error', 'Could not update campaign', (err as Error).message);
+                  }
+                }}
+              />
+              Auto-scan new saves
+            </label>
+          </div>
+          <div className="mt-3 flex items-center justify-between border-t border-ink-700/70 pt-4">
             <div className="text-xs text-slate-500">
               {ready
                 ? 'Marked finished — run the converter when you are ready.'

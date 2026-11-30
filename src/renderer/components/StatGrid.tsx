@@ -11,11 +11,20 @@ const SLOTS: { key: KpiKey; title: string; icon: ReactNode }[] = [
   { key: 'tech', title: 'Technology', icon: <IconFlask /> },
 ];
 
-export function StatGrid({ stats }: { stats: SaveStats | null }) {
+function delta(cur: SaveStats | null, prev: SaveStats | null, key: KpiKey): number | null {
+  const a = cur?.kpis[key];
+  const b = prev?.kpis[key];
+  if (!a || !b || a.label !== b.label || typeof a.value !== 'number' || typeof b.value !== 'number') return null;
+  const d = a.value - b.value;
+  return Math.abs(d) < 0.05 ? null : d;
+}
+
+export function StatGrid({ stats, previous }: { stats: SaveStats | null; previous?: SaveStats | null }) {
   return (
     <div className="grid grid-cols-5 gap-3">
       {SLOTS.map((s) => {
         const kpi = stats?.kpis[s.key];
+        const d = delta(stats, previous ?? null, s.key);
         return (
           <div key={s.key} className="panel scanline relative overflow-hidden px-4 py-3.5">
             <div className="flex items-center justify-between">
@@ -30,6 +39,15 @@ export function StatGrid({ stats }: { stats: SaveStats | null }) {
             >
               {kpi ? formatNumber(kpi.value) : '—'}
             </div>
+            {d !== null && (
+              <div
+                className={`absolute right-4 top-[46px] font-mono text-xs ${d > 0 ? 'text-emerald-400' : 'text-red-400'}`}
+                title={previous?.date ? `Since ${previous.date}` : 'Since previous scan'}
+              >
+                {d > 0 ? '▲ +' : '▼ '}
+                {formatNumber(Math.round(d * 10) / 10)}
+              </div>
+            )}
             <div className="mt-0.5 truncate text-xs text-slate-500" title={kpi?.detail}>
               {kpi ? `${kpi.label}${kpi.detail ? ' · ' + kpi.detail : ''}` : stats ? 'Not available in this save' : 'Scan a save to populate'}
             </div>

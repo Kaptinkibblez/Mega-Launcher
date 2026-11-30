@@ -1,22 +1,69 @@
-import { app, BrowserWindow, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, screen, shell } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { MegaDb } from './db';
 import { registerIpc } from './ipc';
 import type { ConversionManager } from './converter';
+import type { SaveWatcher } from './campaignSaves';
 
 // Keep the app name stable so userData resolves to ~/.config/mega-launcher on Linux.
 app.setName('mega-launcher');
 
 let db: MegaDb | null = null;
 let conversions: ConversionManager | null = null;
+let watcher: SaveWatcher | null = null;
 let mainWindow: BrowserWindow | null = null;
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
 
+// ---------- window geometry persistence ----------
+
+interface WindowState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
+const stateFile = () => path.join(app.getPath('userData'), 'window-state.json');
+
+function loadWindowState(): WindowState {
+  const fallback: WindowState = { width: 1440, height: 900, maximized: false };
+  try {
+    const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8')) as WindowState;
+    if (!(s.width >= 800 && s.height >= 600)) return fallback;
+    // Drop the position if it is no longer on any connected display.
+    if (s.x !== undefined && s.y !== undefined) {
+      const visible = screen.getAllDisplays().some((d) => {
+        const b = d.workArea;
+        return s.x! + 100 > b.x && s.x! < b.x + b.width && s.y! + 50 > b.y && s.y! < b.y + b.height;
+      });
+      if (!visible) return { ...s, x: undefined, y: undefined };
+    }
+    return s;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveWindowState(win: BrowserWindow) {
+  try {
+    const maximized = win.isMaximized();
+    const b = maximized ? win.getNormalBounds() : win.getBounds();
+    fs.writeFileSync(stateFile(), JSON.stringify({ ...b, maximized }));
+  } catch {
+    /* non-critical */
+  }
+}
+
 function createWindow() {
+  const state = loadWindowState();
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    x: state.x,
+    y: state.y,
+    width: state.width,
+    height: state.height,
     minWidth: 1080,
     minHeight: 700,
     backgroundColor: '#05070b',
@@ -32,7 +79,9 @@ function createWindow() {
       spellcheck: false,
     },
   });
+  if (state.maximized) mainWindow.maximize();
   mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.on('close', () => mainWindow && saveWindowState(mainWindow));
 
   // Never navigate the app window away; open external links in the user's browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -42,6 +91,10 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', (e, url) => {
     if (devServerUrl && url.startsWith(devServerUrl)) return;
     e.preventDefault();
+  });
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[main] renderer crashed:', details.reason);
+    if (details.reason !== 'clean-exit') mainWindow?.reload();
   });
 
   if (devServerUrl) {
@@ -69,9 +122,16 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     const userData = app.getPath('userData');
     const dbPath = process.env.MEGA_LAUNCHER_DB ?? path.join(userData, 'megacampaign.db');
-    db = new MegaDb(dbPath);
+    try {
+      db = new MegaDb(dbPath);
+    } catch (e) {
+      dialog.showErrorBox('Mega Launcher cannot open its database', `${dbPath}\n\n${(e as Error).message}`);
+      app.exit(1);
+      return;
+    }
     db.failInterruptedRuns();
-    conversions = registerIpc(db, { userData, logs: path.join(userData, 'logs') });
+    db.backupIfStale();
+    ({ conversions, watcher } = registerIpc(db, { userData, logs: path.join(userData, 'logs') }));
     createWindow();
   });
 
@@ -80,6 +140,7 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    watcher?.unwatch();
     conversions?.cancelAll();
     db?.close();
     db = null;

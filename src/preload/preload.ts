@@ -23,11 +23,15 @@ const CHANNELS: IpcChannel[] = [
   'saves:scan',
   'saves:latest',
   'saves:snapshots',
+  'saves:watch',
+  'saves:unwatch',
   'dialog:open',
   'shell:reveal',
   'system:info',
+  'system:backup',
+  'system:backups',
 ];
-const EVENTS: IpcEventName[] = ['convert:output', 'convert:finished', 'game:exited'];
+const EVENTS: IpcEventName[] = ['convert:output', 'convert:finished', 'saves:detected', 'game:exited'];
 
 const api: MegaApi = {
   invoke(channel, ...args) {

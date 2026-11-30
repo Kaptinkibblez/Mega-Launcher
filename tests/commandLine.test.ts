@@ -45,6 +45,13 @@ describe('buildCommand', () => {
     expect(r.args).toEqual([]);
   });
 
+  it('expands $VARS except inside single quotes or after a backslash', () => {
+    const r = buildCommand(`prog "$HOME/a" '$HOME/b' \\$HOME/c X=1`, { values, env: { HOME: '/h' } });
+    expect(r.args).toEqual(['/h/a', '$HOME/b', '$HOME/c', 'X=1']);
+    const e = buildCommand(`PASS='p$w' prog`, { values, env: {} });
+    expect(e.env).toEqual({ PASS: 'p$w' });
+  });
+
   it('expands ~', () => {
     const r = buildCommand('~/bin/game', { values });
     expect(r.file).toBe(path.join(os.homedir(), 'bin/game'));

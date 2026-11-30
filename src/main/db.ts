@@ -4,6 +4,7 @@ import path from 'node:path';
 import { GAME_IDS, isGameId, type GameId } from '../shared/games';
 import type {
   ActivityEntry,
+  BackupInfo,
   ActivityKind,
   Campaign,
   CampaignInput,
@@ -106,7 +107,11 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_activity_campaign ON activity(campaign_id, id DESC);
   `,
+  // v2 — opt-in automatic scanning of new saves
+  `ALTER TABLE campaigns ADD COLUMN auto_scan INTEGER NOT NULL DEFAULT 0;`,
 ];
+
+const BACKUP_KEEP = 10;
 
 const CAMPAIGN_STATUSES: CampaignStatus[] = ['active', 'ready_to_convert', 'awaiting_save', 'concluded'];
 
@@ -150,6 +155,7 @@ function rowToCampaign(r: Row): Campaign {
     status: CAMPAIGN_STATUSES.includes(r.status) ? r.status : 'active',
     notes: r.notes ?? '',
     syncIdentity: !!r.sync_identity,
+    autoScan: !!r.auto_scan,
   };
 }
 
@@ -245,8 +251,72 @@ export class MegaDb {
     return this.db.pragma('user_version', { simple: true }) as number;
   }
 
+  get backupsDir(): string {
+    return path.join(path.dirname(this.file), 'backups');
+  }
+
+  /** Consistent snapshot of the live database (VACUUM INTO works while the DB is open). */
+  backup(label = 'manual'): BackupInfo {
+    if (this.file === ':memory:') throw new UserError('In-memory databases cannot be backed up.');
+    fs.mkdirSync(this.backupsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const target = path.join(this.backupsDir, `megacampaign-${stamp}-${label}.db`);
+    this.db.prepare('VACUUM INTO ?').run(target);
+    this.pruneBackups();
+    const st = fs.statSync(target);
+    return { path: target, size: st.size, createdAt: st.mtime.toISOString() };
+  }
+
+  listBackups(): BackupInfo[] {
+    try {
+      return fs
+        .readdirSync(this.backupsDir)
+        .filter((f) => /^megacampaign-.*\.db$/.test(f))
+        .map((f) => {
+          const p = path.join(this.backupsDir, f);
+          const st = fs.statSync(p);
+          return { path: p, size: st.size, createdAt: st.mtime.toISOString() };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    } catch {
+      return [];
+    }
+  }
+
+  /** Back up at most once per `minIntervalMs`; called at startup. Never throws. */
+  backupIfStale(minIntervalMs = 24 * 3600 * 1000): BackupInfo | null {
+    if (this.file === ':memory:') return null;
+    try {
+      const latest = this.listBackups()[0];
+      if (latest && Date.now() - new Date(latest.createdAt).getTime() < minIntervalMs) return null;
+      const hasData = (this.db.prepare('SELECT COUNT(*) AS n FROM campaigns').get() as { n: number }).n > 0;
+      return hasData ? this.backup('daily') : null;
+    } catch (e) {
+      console.warn('[db] automatic backup failed:', e);
+      return null;
+    }
+  }
+
+  private pruneBackups() {
+    for (const b of this.listBackups().slice(BACKUP_KEEP)) {
+      try {
+        fs.unlinkSync(b.path);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   private migrate() {
     const current = this.schemaVersion;
+    if (current > MIGRATIONS.length) {
+      throw new Error(
+        `Database schema v${current} is newer than this build supports (v${MIGRATIONS.length}). Update Mega Launcher.`,
+      );
+    }
+    if (current > 0 && current < MIGRATIONS.length && this.file !== ':memory:') {
+      this.backup(`pre-v${MIGRATIONS.length}`);
+    }
     for (let v = current; v < MIGRATIONS.length; v++) {
       const tx = this.db.transaction(() => {
         this.db.exec(MIGRATIONS[v]);
@@ -332,6 +402,7 @@ export class MegaDb {
     if (patch.currentSavePath !== undefined) next.currentSavePath = patch.currentSavePath || null;
     if (patch.notes !== undefined) next.notes = patch.notes;
     if (patch.syncIdentity !== undefined) next.syncIdentity = !!patch.syncIdentity;
+    if (patch.autoScan !== undefined) next.autoScan = !!patch.autoScan;
     if (patch.status !== undefined) {
       if (!CAMPAIGN_STATUSES.includes(patch.status)) throw new UserError(`Unknown status ${patch.status}`);
       next.status = patch.status;
@@ -344,7 +415,7 @@ export class MegaDb {
       .prepare(
         `UPDATE campaigns SET name=@name, country_name=@countryName, country_tag=@countryTag,
            emblem_path=@emblemPath, mods_json=@mods, current_save_path=@save, notes=@notes,
-           sync_identity=@sync, status=@status, current_game=@game, updated_at=@ts
+           sync_identity=@sync, auto_scan=@autoScan, status=@status, current_game=@game, updated_at=@ts
          WHERE id=@id`,
       )
       .run({
@@ -357,6 +428,7 @@ export class MegaDb {
         save: next.currentSavePath,
         notes: next.notes,
         sync: next.syncIdentity ? 1 : 0,
+        autoScan: next.autoScan ? 1 : 0,
         status: next.status,
         game: next.currentGame,
         ts: now(),

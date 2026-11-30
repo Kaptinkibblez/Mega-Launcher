@@ -1,6 +1,8 @@
 import type { GameId } from './games';
 import type {
   ActivityEntry,
+  BackupInfo,
+  SaveDetectedEvent,
   Campaign,
   CampaignInput,
   CampaignPatch,
@@ -50,10 +52,14 @@ export interface IpcContract {
   'saves:scan': [[campaignId: number, savePath?: string], ScanResult];
   'saves:latest': [[campaignId: number], string | null];
   'saves:snapshots': [[campaignId: number, limit?: number], SaveSnapshot[]];
+  'saves:watch': [[campaignId: number], { watching: boolean; dir: string | null; reason?: string }];
+  'saves:unwatch': [[], void];
 
   'dialog:open': [[opts: FileDialogOptions], string | null];
   'shell:reveal': [[path: string], void];
   'system:info': [[], SystemInfo];
+  'system:backup': [[], BackupInfo];
+  'system:backups': [[], BackupInfo[]];
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -64,6 +70,7 @@ export type IpcResult<C extends IpcChannel> = IpcContract[C][1];
 export interface IpcEvents {
   'convert:output': ConverterOutputEvent;
   'convert:finished': ConverterFinishedEvent;
+  'saves:detected': SaveDetectedEvent;
   'game:exited': { campaignId: number; game: GameId; code: number | null; signal: string | null; runtimeMs: number; logPath: string };
 }
 export type IpcEventName = keyof IpcEvents;

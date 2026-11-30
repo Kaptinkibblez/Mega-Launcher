@@ -18,6 +18,14 @@ import type { CheckItem, ResolvedCommand } from '../shared/types';
 
 export class CommandParseError extends Error {}
 
+/**
+ * `$` that must stay literal (single-quoted or backslash-escaped). It is swapped for a
+ * private-use character during tokenizing and restored after variable expansion.
+ */
+const LITERAL_DOLLAR = '\uE000';
+const protectDollars = (s: string) => s.replace(/\$/g, LITERAL_DOLLAR);
+export const restoreDollars = (s: string) => s.split(LITERAL_DOLLAR).join('$');
+
 interface Token {
   text: string;
   /** true when any part of the token was quoted — quoted tokens are never treated as VAR=value */
@@ -50,7 +58,7 @@ export function tokenize(input: string): Token[] {
         continue;
       }
       if (i + 1 < input.length) {
-        cur += input[i + 1];
+        cur += protectDollars(input[i + 1]);
         inToken = true;
         i += 2;
         continue;
@@ -61,7 +69,7 @@ export function tokenize(input: string): Token[] {
     if (ch === "'") {
       const end = input.indexOf("'", i + 1);
       if (end < 0) throw new CommandParseError('Unterminated single quote in command');
-      cur += input.slice(i + 1, end);
+      cur += protectDollars(input.slice(i + 1, end));
       inToken = true;
       quoted = true;
       i = end + 1;
@@ -75,7 +83,7 @@ export function tokenize(input: string): Token[] {
       while (i < input.length) {
         const c = input[i];
         if (c === '\\' && i + 1 < input.length && '"\\$`\n'.includes(input[i + 1])) {
-          if (input[i + 1] !== '\n') cur += input[i + 1];
+          if (input[i + 1] !== '\n') cur += protectDollars(input[i + 1]);
           i += 2;
           continue;
         }
@@ -208,13 +216,13 @@ export function buildCommand(command: string, opts: BuildOptions): ResolvedComma
       const eq = t.text.indexOf('=');
       const key = t.text.slice(0, eq);
       const val = expandVars(t.text.slice(eq + 1), { ...env, ...envOverrides });
-      envOverrides[key] = substitute(t.tilde ? expandHome(val) : val, opts.values).join(' ');
+      envOverrides[key] = restoreDollars(substitute(t.tilde ? expandHome(val) : val, opts.values).join(' '));
       continue;
     }
     seenProgram = true;
     let text = expandVars(t.text, { ...env, ...envOverrides });
     if (t.tilde) text = expandHome(text);
-    words.push(...substitute(text, opts.values));
+    words.push(...substitute(restoreDollars(text), opts.values));
   }
   // Steam's %command% has no meaning outside Steam launch options.
   const filtered = words.filter((w) => w !== '%command%');

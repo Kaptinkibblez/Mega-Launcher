@@ -4,6 +4,7 @@ import type { Campaign } from '../shared/types';
 import { call, hasBridge } from './lib/api';
 import { IconCommand, IconFlag, IconHistory, IconPlus, IconSettings } from './components/Icons';
 import { useToast } from './components/Toast';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Campaigns } from './pages/Campaigns';
 import { Dashboard } from './pages/Dashboard';
 import { History } from './pages/History';
@@ -126,6 +127,7 @@ export default function App() {
       </aside>
 
       <main className="min-w-0 flex-1 overflow-y-auto px-8 py-7">
+        <ErrorBoundary key={`${effectiveView}-${activeId}`} onReset={refresh}>
         {effectiveView === 'wizard' && (
           <Wizard
             canCancel={!noCampaigns}
@@ -151,6 +153,7 @@ export default function App() {
           <Campaigns campaigns={campaigns} activeId={activeId} onSelect={setActiveId} onNew={() => setView('wizard')} onChanged={refresh} />
         )}
         {effectiveView === 'settings' && <Settings initialGame={active?.currentGame} />}
+        </ErrorBoundary>
       </main>
     </div>
   );

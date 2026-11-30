@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import BetterSqlite3 from 'better-sqlite3';
 import { MegaDb } from '../src/main/db';
 import { ConversionManager, conversionPreflight } from '../src/main/converter';
 import type { ConverterFinishedEvent } from '../src/shared/types';
@@ -16,7 +17,7 @@ describe('MegaDb', () => {
   it('migrates, seeds game rows and round-trips campaigns', () => {
     const dir = tmp();
     const db = new MegaDb(path.join(dir, 'x.db'));
-    expect(db.schemaVersion).toBe(1);
+    expect(db.schemaVersion).toBe(2);
     expect(db.listGamePaths().map((g) => g.game)).toEqual(['ck3', 'eu4', 'vic3', 'hoi4']);
     const c = db.createCampaign({
       name: 'Nordic Ascendancy',
@@ -161,4 +162,80 @@ describe('conversion flow', () => {
     expect(res.success).toBe(false);
     expect(res.error).toMatch(/Cancelled/);
   });
+});
+
+describe('backups and migrations', () => {
+  it('upgrades a v1 database, taking a backup first', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'm.db');
+    const db = new MegaDb(file);
+    db.createCampaign({ name: 'Old', startingGame: 'ck3', countryName: 'Leon', countryTag: 'k_leon' });
+    // simulate a database written by v1 of the schema
+    db.db.exec('ALTER TABLE campaigns DROP COLUMN auto_scan');
+    db.db.pragma('user_version = 1');
+    db.close();
+
+    const db2 = new MegaDb(file);
+    expect(db2.schemaVersion).toBe(2);
+    expect(db2.listCampaigns()[0].autoScan).toBe(false);
+    expect(db2.updateCampaign(db2.listCampaigns()[0].id, { autoScan: true }).autoScan).toBe(true);
+    const backups = db2.listBackups();
+    expect(backups).toHaveLength(1);
+    expect(backups[0].path).toMatch(/pre-v2\.db$/);
+    // the backup is a complete, openable copy of the pre-upgrade data
+    const old = new BetterSqlite3(backups[0].path, { readonly: true });
+    expect(old.pragma('user_version', { simple: true })).toBe(1);
+    expect((old.prepare('SELECT name FROM campaigns').get() as { name: string }).name).toBe('Old');
+    old.close();
+    db2.close();
+  });
+
+  it('refuses databases from a newer build', () => {
+    const file = path.join(tmp(), 'n.db');
+    const db = new MegaDb(file);
+    db.db.pragma('user_version = 99');
+    db.close();
+    expect(() => new MegaDb(file)).toThrow(/newer than this build/);
+  });
+
+  it('backs up daily and keeps only the newest 10', () => {
+    const db = new MegaDb(path.join(tmp(), 'b.db'));
+    expect(db.backupIfStale()).toBeNull(); // nothing worth backing up yet
+    db.createCampaign({ name: 'A', startingGame: 'eu4', countryName: 'X', countryTag: 'XXX' });
+    expect(db.backupIfStale()).not.toBeNull();
+    expect(db.backupIfStale()).toBeNull(); // already backed up today
+    for (let i = 0; i < 12; i++) db.backup(`t${i}`);
+    expect(db.listBackups()).toHaveLength(10);
+    db.close();
+  });
+});
+
+describe('save folder watcher', () => {
+  it('announces new saves and auto-scans when enabled', async () => {
+    const { SaveWatcher } = await import('../src/main/campaignSaves');
+    const dir = tmp();
+    const saves = path.join(dir, 'save games');
+    fs.mkdirSync(saves);
+    const db = new MegaDb(':memory:');
+    db.saveGamePaths({ ...db.getGamePaths('eu4'), saveDir: saves });
+    const c = db.createCampaign({ name: 'W', startingGame: 'eu4', countryName: 'Sweden', countryTag: 'SWE' });
+    fs.writeFileSync(path.join(saves, 'first.eu4'), fx.EU4_GAMESTATE);
+
+    const events: { path: string; autoScanned: boolean }[] = [];
+    const watcher = new SaveWatcher(db, (e) => events.push(e));
+    expect(watcher.watch(c.id).watching).toBe(true);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(events.map((e) => path.basename(e.path))).toEqual(['first.eu4']);
+    expect(events[0].autoScanned).toBe(false);
+
+    db.updateCampaign(c.id, { autoScan: true });
+    fs.writeFileSync(path.join(saves, 'second.eu4'), fx.EU4_GAMESTATE);
+    await new Promise((r) => setTimeout(r, 4500));
+    expect(events).toHaveLength(2);
+    expect(events[1].autoScanned).toBe(true);
+    expect(db.requireCampaign(c.id).currentSavePath).toBe(path.join(saves, 'second.eu4'));
+    expect(db.latestSnapshot(c.id)?.stats.countryTag).toBe('SWE');
+    watcher.unwatch();
+    db.close();
+  }, 15000);
 });

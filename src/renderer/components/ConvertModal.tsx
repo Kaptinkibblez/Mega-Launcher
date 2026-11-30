@@ -8,6 +8,23 @@ import { Modal } from './Modal';
 
 type Phase = 'preflight' | 'running' | 'done';
 
+/** Keep the on-screen console bounded; the full log is stored with the conversion run. */
+const MAX_CONSOLE_CHARS = 400_000;
+
+/** Append a chunk, merging with the previous one when it came from the same stream. */
+function appendChunk(list: Line[], line: Line): Line[] {
+  const last = list[list.length - 1];
+  if (last && last.stream === line.stream) list[list.length - 1] = { ...last, text: last.text + line.text };
+  else list.push(line);
+  let total = list.reduce((n, l) => n + l.text.length, 0);
+  while (total > MAX_CONSOLE_CHARS && list.length > 1) {
+    total -= list[0].text.length;
+    list.shift();
+  }
+  if (total > MAX_CONSOLE_CHARS) list[0] = { ...list[0], text: list[0].text.slice(total - MAX_CONSOLE_CHARS) };
+  return list;
+}
+
 interface Line {
   stream: ConverterOutputEvent['stream'];
   text: string;
@@ -35,6 +52,16 @@ export function ConvertModal({
   const [startError, setStartError] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const buffer = useRef(new Map<number, Line[]>());
+  const frame = useRef<number | null>(null);
+  // Re-render at most once per animation frame no matter how chatty the converter is.
+  const flush = () => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const id = runIdRef.current;
+      if (id !== null) setLines([...(buffer.current.get(id) ?? [])]);
+    });
+  };
   const runIdRef = useRef<number | null>(null);
   const finishedRef = useRef(new Map<number, ConverterFinishedEvent>());
   const consoleRef = useRef<HTMLPreElement>(null);
@@ -46,10 +73,8 @@ export function ConvertModal({
   useEffect(() => {
     const offOut = on('convert:output', (e) => {
       // Output can arrive before convert:start resolves, so buffer by run id.
-      const list = buffer.current.get(e.runId) ?? [];
-      list.push({ stream: e.stream, text: e.text });
-      buffer.current.set(e.runId, list);
-      if (runIdRef.current === e.runId) setLines([...list]);
+      buffer.current.set(e.runId, appendChunk(buffer.current.get(e.runId) ?? [], { stream: e.stream, text: e.text }));
+      if (runIdRef.current === e.runId) flush();
     });
     const offFin = on('convert:finished', (e) => {
       finishedRef.current.set(e.runId, e);
@@ -62,12 +87,15 @@ export function ConvertModal({
     return () => {
       offOut();
       offFin();
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
     };
   }, [onConverted]);
 
+  // Auto-scroll only while the user is already at the bottom, so they can scroll back and read.
+  const stick = useRef(true);
   useEffect(() => {
     const el = consoleRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
 
   const start = async () => {
@@ -193,6 +221,10 @@ export function ConvertModal({
           )}
           <pre
             ref={consoleRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            }}
             className="selectable h-[420px] overflow-auto whitespace-pre-wrap break-all rounded-lg border border-ink-700 bg-black/80 p-3 font-mono text-[12px] leading-relaxed"
           >
             {lines.length === 0 && <span className="text-slate-600">Waiting for converter output…</span>}

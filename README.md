@@ -11,7 +11,9 @@ A local desktop launcher and command center for Paradox **mega-campaigns** —
   checks that the output was written, and only then moves the campaign to the next game.
 - **Save scanning**: reads `.ck3`, `.eu4`, `.v3` and `.hoi4` saves (plaintext or zipped) and stores a snapshot for each scan.
   Binary/ironman saves fall back to file metadata only.
-- Fully **offline**. Everything lives in one local SQLite file.
+- **Save-folder watching**: while the command center is open, new saves are detected (inotify). You get a
+  *New save detected → Scan now* banner, or opt in to auto-scan per campaign. KPI cards show the change since the previous save.
+- Fully **offline**. Everything lives in one local SQLite file, with automatic rotating backups.
 
 Stack: Electron 42 · React 18 · TypeScript · Tailwind 3 · better-sqlite3 · Vite.
 
@@ -94,9 +96,13 @@ StartupWMClass=mega-launcher
 | What | Path |
 | --- | --- |
 | Database | `~/.config/mega-launcher/megacampaign.db` (override with `MEGA_LAUNCHER_DB=/path/to.db`) |
+| Backups | `~/.config/mega-launcher/backups/` (daily, before every schema upgrade, and on demand; newest 10 kept) |
 | Game launch logs | `~/.config/mega-launcher/logs/<game>-launch.log` |
+| Window size/position | `~/.config/mega-launcher/window-state.json` |
 
-Back up the `.db` file to keep your campaign history. The launcher never modifies or deletes your saves.
+Backups are consistent SQLite snapshots (`VACUUM INTO`), so they're safe to take while the app runs. Use
+**Settings → System → Back up now** for an extra one. To restore, quit the app and copy a backup over `megacampaign.db`.
+The launcher never modifies or deletes your saves.
 
 ---
 
@@ -213,6 +219,9 @@ After a mod-producing conversion: start the new game with the converted mod enab
 | Plaintext, uncompressed or zipped (EU4 `EU4txt`, HOI4 `HOI4txt`, CK3/Vic3 `SAV…` text) | Country, tag, date, version and the five KPI groups where the format has them |
 | Binary / ironman (`EU4bin`, `HOI4bin`, binary `SAV…`) | File metadata only, with a clear warning. The binary token format is undocumented |
 
+To see new saves without clicking anything, leave the dashboard open. The current game's save folder is watched and a
+banner offers the newest save once the game has finished writing it. Tick **Auto-scan new saves** to skip the banner.
+
 Parsing runs in a worker thread with a timeout, so a 100 MB+ gamestate never freezes the UI. The parser indexes the file
 and only builds trees for the blocks it needs (for example `countries → SWE`). Every field is optional: when a patch
 renames something, that stat shows as "not available" instead of the scan failing.
@@ -233,14 +242,15 @@ are typically produced when the game runs with `-debug_mode`. Vic3 extraction is
 
 | Table | Columns |
 | --- | --- |
-| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity |
+| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity, auto_scan |
 | `save_snapshots` | id, campaign_id, game, save_path, stats_json, timestamp |
 | `game_paths` | game, install_path, save_dir, user_dir, launch_command, write_mod_load, touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output |
 | `timeline` | one row per era: game, status, start/end, identity, final save and final stats |
 | `conversion_runs` | command, cwd, exit code, success, error, full log, output path |
 | `activity` | launches, scans, conversions and errors per campaign |
 
-Migrations are versioned with `PRAGMA user_version` and run in a transaction. WAL mode and foreign keys are on.
+Migrations are versioned with `PRAGMA user_version` and run in a transaction, after a backup of the old database.
+A database written by a newer build is refused rather than downgraded. WAL mode and foreign keys are on.
 
 ## Project layout
 
@@ -255,6 +265,7 @@ src/
     launcher.ts    launch preflight, dlc_load.json writer, detached spawn
     converter.ts   conversion runner, output verification, campaign advance
     detect.ts      Steam library / install / save folder detection
+    campaignSaves.ts  scan-into-campaign + save-folder watcher (debounced, waits for writes to finish)
     saves/         clausewitz parser, container (zip/binary detection), per-game extractors, worker
   preload/       contextBridge with an allow-list of channels
   renderer/      React UI (Dashboard, Wizard, Settings, History, Campaigns)

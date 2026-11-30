@@ -2,7 +2,7 @@ import { BrowserWindow, dialog, ipcMain, shell, app } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GAMES, gameFromSavePath, isGameId } from '../shared/games';
+import { GAMES, isGameId } from '../shared/games';
 import type { IpcArgs, IpcChannel, IpcEventName, IpcEvents, IpcResult } from '../shared/ipc';
 import type { CheckItem } from '../shared/types';
 import { buildCommand, checkExecutable, CommandParseError, expandHome } from './commandLine';
@@ -11,7 +11,8 @@ import type { MegaDb } from './db';
 import { detectAll } from './detect';
 import { toIpcError, UserError } from './errors';
 import { launchGame, prepareLaunch } from './launcher';
-import { findLatestSave, scanSave } from './saves';
+import { findLatestSave } from './saves';
+import { SaveWatcher, scanIntoCampaign } from './campaignSaves';
 
 type Handler<C extends IpcChannel> = (...args: IpcArgs<C>) => IpcResult<C> | Promise<IpcResult<C>>;
 
@@ -40,11 +41,19 @@ const IMAGE_MIME: Record<string, string> = {
   '.bmp': 'image/bmp',
 };
 
-export function registerIpc(db: MegaDb, dirs: { userData: string; logs: string }): ConversionManager {
+export function registerIpc(
+  db: MegaDb,
+  dirs: { userData: string; logs: string },
+): { conversions: ConversionManager; watcher: SaveWatcher } {
+  const watcher = new SaveWatcher(db, (e) => broadcast('saves:detected', e));
   const conversions = new ConversionManager({
     db,
     emitOutput: (e) => broadcast('convert:output', e),
-    emitFinished: (e) => broadcast('convert:finished', e),
+    emitFinished: (e) => {
+      broadcast('convert:finished', e);
+      // the campaign may now be in a different game with a different save folder
+      if (e.advanced) watcher.unwatch();
+    },
   });
 
   // ---------- campaigns ----------
@@ -147,48 +156,9 @@ export function registerIpc(db: MegaDb, dirs: { userData: string; logs: string }
     if (!fs.existsSync(dir)) throw new UserError(`Save folder not found: ${dir}`);
     return findLatestSave(dir, c.currentGame);
   });
-  handle('saves:scan', async (campaignId, savePathArg) => {
-    const c = db.requireCampaign(campaignId);
-    const savePath = expandHome(savePathArg || c.currentSavePath || '');
-    if (!savePath) return { ok: false, error: 'No save selected.' };
-    if (!fs.existsSync(savePath)) return { ok: false, error: `Save not found: ${savePath}` };
-    const saveGame = gameFromSavePath(savePath);
-    if (saveGame && saveGame !== c.currentGame) {
-      return {
-        ok: false,
-        error: `That is a ${GAMES[saveGame].name} save, but this campaign is currently in ${GAMES[c.currentGame].name}.`,
-      };
-    }
-    let stats;
-    try {
-      stats = await scanSave(savePath, c.currentGame);
-    } catch (e) {
-      db.addActivity(campaignId, 'error', `Save scan failed: ${(e as Error).message}`);
-      return { ok: false, error: `Could not read save: ${(e as Error).message}` };
-    }
-    const snapshot = db.addSnapshot(campaignId, c.currentGame, savePath, stats);
-    const patch: Parameters<MegaDb['updateCampaign']>[1] = {};
-    if (c.currentSavePath !== savePath) patch.currentSavePath = savePath;
-    if (c.status === 'awaiting_save') patch.status = 'active';
-    let identityUpdated = false;
-    if (c.syncIdentity) {
-      if (stats.countryName && stats.countryName !== c.countryName) {
-        patch.countryName = stats.countryName;
-        identityUpdated = true;
-      }
-      if (stats.countryTag && stats.countryTag.toUpperCase() !== c.countryTag) {
-        patch.countryTag = stats.countryTag;
-        identityUpdated = true;
-      }
-    }
-    if (Object.keys(patch).length) db.updateCampaign(campaignId, patch);
-    db.addActivity(
-      campaignId,
-      'scan',
-      `Scanned ${path.basename(savePath)}${stats.date ? ` (${stats.date})` : ''} — ${stats.depth.replace('-', ' ')}`,
-    );
-    return { ok: true, snapshot, identityUpdated };
-  });
+  handle('saves:scan', (campaignId, savePathArg) => scanIntoCampaign(db, campaignId, savePathArg));
+  handle('saves:watch', (campaignId) => watcher.watch(campaignId));
+  handle('saves:unwatch', () => watcher.unwatch());
   handle('saves:snapshots', (campaignId, limit) => db.listSnapshots(campaignId, limit ?? 50));
 
   // ---------- dialogs / system ----------
@@ -215,10 +185,14 @@ export function registerIpc(db: MegaDb, dirs: { userData: string; logs: string }
     userDataDir: dirs.userData,
     dbPath: db.file,
     logsDir: dirs.logs,
+    backupsDir: db.backupsDir,
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron ?? '',
     home: os.homedir(),
   }));
 
-  return conversions;
+  handle('system:backup', () => db.backup('manual'));
+  handle('system:backups', () => db.listBackups());
+
+  return { conversions, watcher };
 }

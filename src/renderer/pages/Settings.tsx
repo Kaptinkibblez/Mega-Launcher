@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { GAMES, GAME_IDS, type GameId } from '../../shared/games';
-import type { CheckItem, GamePathConfig, SystemInfo } from '../../shared/types';
+import type { BackupInfo, CheckItem, GamePathConfig, SystemInfo } from '../../shared/types';
 import { call } from '../lib/api';
+import { formatBytes, formatDateTime, tildify } from '../lib/format';
 import { Checks } from '../components/Checks';
 import { GamePathForm } from '../components/GamePathForm';
 import { IconReveal, IconWand } from '../components/Icons';
@@ -16,6 +17,7 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
   const [saved, setSaved] = useState<Record<string, string>>({});
   const [checks, setChecks] = useState<Record<string, CheckItem[]>>({});
   const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
 
   useEffect(() => {
     call('paths:list').then((list) => {
@@ -29,6 +31,7 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
       setSaved(s);
     });
     call('system:info').then(setInfo);
+    call('system:backups').then(setBackups);
   }, []);
 
   const dirty = (g: GameId) => configs[g] && JSON.stringify(configs[g]) !== saved[g];
@@ -70,6 +73,16 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
       d.steamRoots.length ? `Steam found at ${d.steamRoots.join(', ')}` : 'No Steam install found',
       `Filled empty fields where possible (${filled}). Review and save each game.`,
     );
+  };
+
+  const backupNow = async () => {
+    try {
+      const b = await call('system:backup');
+      setBackups(await call('system:backups'));
+      toast('success', 'Backup written', b.path.split('/').pop());
+    } catch (e) {
+      toast('error', 'Backup failed', (e as Error).message);
+    }
   };
 
   return (
@@ -161,6 +174,7 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
               [
                 ['Database', info.dbPath],
                 ['Logs', info.logsDir],
+                ['Backups', info.backupsDir],
                 ['User data', info.userDataDir],
                 ['Platform', `${info.platform} / ${info.arch}`],
                 ['App version', info.appVersion],
@@ -170,8 +184,8 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
               <div key={k} className="contents">
                 <dt className="text-slate-500">{k}</dt>
                 <dd className="selectable flex items-center gap-2 break-all font-mono text-[13px] text-slate-200">
-                  {v}
-                  {(k === 'Database' || k === 'Logs' || k === 'User data') && (
+                  {tildify(v, info.home)}
+                  {(k === 'Database' || k === 'Logs' || k === 'User data' || k === 'Backups') && (
                     <button className="text-slate-500 hover:text-brass-300" onClick={() => call('shell:reveal', v).catch(() => {})}>
                       <IconReveal size={14} />
                     </button>
@@ -180,9 +194,40 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
               </div>
             ))}
           </dl>
-          <p className="mt-5 text-xs text-slate-500">
-            Everything is stored locally in SQLite. Back up the database file to keep your mega-campaign history.
-          </p>
+          <div className="mt-6 border-t border-ink-700 pt-5">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="panel-title">Database backups</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  A snapshot is taken automatically once a day and before every schema upgrade; the newest 10 are kept.
+                </p>
+              </div>
+              <button className="btn-secondary shrink-0" onClick={backupNow}>
+                Back up now
+              </button>
+            </div>
+            {backups.length === 0 ? (
+              <div className="text-sm text-slate-500">No backups yet.</div>
+            ) : (
+              <ul className="space-y-1">
+                {backups.map((b) => (
+                  <li key={b.path} className="flex items-center gap-3 text-sm">
+                    <span className="w-44 shrink-0 text-slate-400">{formatDateTime(b.createdAt)}</span>
+                    <span className="selectable min-w-0 flex-1 truncate font-mono text-xs text-slate-500" title={b.path}>
+                      {b.path.split('/').pop()}
+                    </span>
+                    <span className="font-mono text-xs text-slate-500">{formatBytes(b.size)}</span>
+                    <button className="text-slate-500 hover:text-brass-300" onClick={() => call('shell:reveal', b.path).catch(() => {})}>
+                      <IconReveal size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-4 text-xs text-slate-500">
+              To restore, quit Mega Launcher and copy a backup over <code>{tildify(info.dbPath, info.home)}</code>.
+            </p>
+          </div>
         </div>
       )}
     </div>

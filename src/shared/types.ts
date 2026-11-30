@@ -24,6 +24,8 @@ export interface Campaign {
   status: CampaignStatus;
   notes: string;
   syncIdentity: boolean;
+  /** Scan new saves automatically when they appear in the save folder. */
+  autoScan: boolean;
 }
 
 export interface CampaignInput {
@@ -49,6 +51,7 @@ export type CampaignPatch = Partial<
     | 'status'
     | 'notes'
     | 'syncIdentity'
+    | 'autoScan'
     | 'currentGame'
   >
 >;
@@ -228,12 +231,26 @@ export interface FileDialogOptions {
   directory?: boolean;
 }
 
+export interface BackupInfo {
+  path: string;
+  size: number;
+  createdAt: string;
+}
+
+export interface SaveDetectedEvent {
+  campaignId: number;
+  path: string;
+  modified: string;
+  autoScanned: boolean;
+}
+
 export interface SystemInfo {
   platform: string;
   arch: string;
   userDataDir: string;
   dbPath: string;
   logsDir: string;
+  backupsDir: string;
   appVersion: string;
   electronVersion: string;
   home: string;

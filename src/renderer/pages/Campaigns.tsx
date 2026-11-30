@@ -24,7 +24,7 @@ export function Campaigns({
 }) {
   const toast = useToast();
   const active = campaigns.find((c) => c.id === activeId) ?? null;
-  const [form, setForm] = useState<{ name: string; countryName: string; countryTag: string; emblemPath: string; notes: string; syncIdentity: boolean; mods: ModsByGame } | null>(null);
+  const [form, setForm] = useState<{ name: string; countryName: string; countryTag: string; emblemPath: string; notes: string; syncIdentity: boolean; autoScan: boolean; mods: ModsByGame } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Campaign | null>(null);
 
   useEffect(() => {
@@ -36,6 +36,7 @@ export function Campaigns({
       emblemPath: active.emblemPath ?? '',
       notes: active.notes,
       syncIdentity: active.syncIdentity,
+      autoScan: active.autoScan,
       mods: active.mods,
     });
   }, [active?.id, active?.updatedAt]);
@@ -110,6 +111,10 @@ export function Campaigns({
             <label className="flex items-center gap-2 text-sm text-slate-300">
               <input type="checkbox" checked={form.syncIdentity} onChange={(e) => setForm({ ...form, syncIdentity: e.target.checked })} className="accent-brass-500" />
               Update country name/tag from scanned saves
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input type="checkbox" checked={form.autoScan} onChange={(e) => setForm({ ...form, autoScan: e.target.checked })} className="accent-brass-500" />
+              Automatically scan new saves while the command center is open
             </label>
             <div>
               <label className="label">Notes</label>
