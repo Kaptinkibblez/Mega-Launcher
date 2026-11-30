@@ -39,7 +39,7 @@ export function ConvertModal({
   campaign: Campaign;
   onClose: () => void;
   onConverted: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (managed: boolean) => void;
 }) {
   // Snapshot the source game: the campaign prop changes once the conversion advances it.
   const [fromId] = useState(campaign.currentGame);
@@ -156,8 +156,8 @@ export function ConvertModal({
           </>
         ) : (
           <>
-            <button className="btn-ghost" onClick={onOpenSettings}>
-              Converter settings
+            <button className="btn-ghost" onClick={() => onOpenSettings(!!pre?.managedName)}>
+              {pre?.managedName ? 'Converter store' : 'Converter settings'}
             </button>
             <button className="btn-secondary" onClick={onClose}>
               Not yet
@@ -174,6 +174,12 @@ export function ConvertModal({
           <div className="col-span-3 space-y-4">
             <div className="panel-title">Pre-flight checks</div>
             {pre ? <Checks checks={pre.checks} /> : <div className="text-sm text-slate-500">Checking…</div>}
+            {pre?.configPreview && (
+              <details className="mt-4 rounded-lg border border-ink-700 bg-ink-950/60 p-3">
+                <summary className="cursor-pointer text-sm text-slate-300">configuration.txt the launcher will write</summary>
+                <pre className="selectable mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-slate-400">{pre.configPreview}</pre>
+              </details>
+            )}
             {pre?.command && (
               <div>
                 <div className="label mt-4">Command</div>

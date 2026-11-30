@@ -40,7 +40,7 @@ export function Dashboard({
   home: string;
   heraldry: HeraldryInfo | null;
   onChanged: () => void;
-  onNavigate: (v: 'history' | 'settings') => void;
+  onNavigate: (v: 'history' | 'settings' | 'converters') => void;
 }) {
   const toast = useToast();
   const [snapshot, setSnapshot] = useState<SaveSnapshot | null>(null);
@@ -481,9 +481,9 @@ export function Dashboard({
             onChanged();
           }}
           onConverted={onChanged}
-          onOpenSettings={() => {
+          onOpenSettings={(managed) => {
             setShowConvert(false);
-            onNavigate('settings');
+            onNavigate(managed ? 'converters' : 'settings');
           }}
         />
       )}

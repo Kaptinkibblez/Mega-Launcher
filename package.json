@@ -22,7 +22,9 @@
     "dist": "npm run build && electron-builder --linux",
     "dist:appimage": "npm run build && electron-builder --linux AppImage",
     "dist:deb": "npm run build && electron-builder --linux deb",
-    "dist:dir": "npm run build && electron-builder --linux dir"
+    "dist:dir": "npm run build && electron-builder --linux dir",
+    "fetch-converters": "node scripts/fetch-converters.mjs",
+    "dist:aio": "npm run fetch-converters && npm run dist"
   },
   "dependencies": {
     "better-sqlite3": "12.11.1",

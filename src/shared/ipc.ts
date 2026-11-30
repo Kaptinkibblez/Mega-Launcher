@@ -1,6 +1,9 @@
 import type { GameId } from './games';
 import type {
   ActivityEntry,
+  ConverterDetails,
+  ConverterStoreInfo,
+  ManagedConverter,
   HeraldryInfo,
   HeraldryRequest,
   BackupInfo,
@@ -61,6 +64,17 @@ export interface IpcContract {
   'shell:reveal': [[path: string], void];
   'system:info': [[], SystemInfo];
   'heraldry:resolve': [[req: HeraldryRequest], HeraldryInfo];
+
+  'converters:info': [[], ConverterStoreInfo];
+  'converters:import': [[source: string], ManagedConverter];
+  'converters:installBundled': [[name: string], ManagedConverter];
+  'converters:download': [[fromGame: GameId], ManagedConverter];
+  'converters:remove': [[id: number], void];
+  'converters:select': [[game: GameId, id: number | null], void];
+  'converters:details': [[id: number, campaignId: number | null], ConverterDetails];
+  'converters:overrides': [[id: number, overrides: Record<string, string>, campaignId: number | null], ConverterDetails];
+  'converters:wine': [[], { configured: string | null; detected: string | null }];
+  'converters:setWine': [[winePath: string | null], { configured: string | null; detected: string | null }];
   'system:backup': [[], BackupInfo];
   'system:backups': [[], BackupInfo[]];
 }
@@ -74,6 +88,7 @@ export interface IpcEvents {
   'convert:output': ConverterOutputEvent;
   'convert:finished': ConverterFinishedEvent;
   'saves:detected': SaveDetectedEvent;
+  'converters:progress': { stage: string; received?: number; total?: number };
   'game:exited': { campaignId: number; game: GameId; code: number | null; signal: string | null; runtimeMs: number; logPath: string };
 }
 export type IpcEventName = keyof IpcEvents;

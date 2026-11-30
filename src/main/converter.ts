@@ -24,6 +24,8 @@ import { buildCommand, checkExecutable, CommandParseError, expandHome, shellQuot
 import type { MegaDb } from './db';
 import { UserError } from './errors';
 import { blocking, placeholderValues } from './launcher';
+import { installManagedOutput, prepareManaged, stageManagedRun, type ManagedPrep } from './converters/managed';
+import type { ConverterStore } from './converters/store';
 
 const MAX_LOG_CHARS = 2_000_000;
 
@@ -31,9 +33,10 @@ interface Prepared {
   pre: ConversionPreflight;
   resolved: ResolvedCommand | null;
   outputPath: string | null;
+  managed?: ManagedPrep;
 }
 
-function prepare(db: MegaDb, campaignId: number): Prepared {
+function prepare(db: MegaDb, campaignId: number, store?: ConverterStore): Prepared {
   const campaign = db.requireCampaign(campaignId);
   const from = campaign.currentGame;
   const to = nextGame(from);
@@ -69,11 +72,33 @@ function prepare(db: MegaDb, campaignId: number): Prepared {
     });
   }
 
+  // A converter installed in the launcher's own store takes precedence over a custom command.
+  const managedConverter = paths.converterId != null && store ? db.getConverter(paths.converterId) : null;
+  if (managedConverter && store) {
+    const m = prepareManaged(db, store, campaign, managedConverter);
+    checks.push(...m.checks);
+    return {
+      pre: {
+        fromGame: from,
+        toGame: to,
+        checks,
+        command: m.resolved?.display ?? null,
+        cwd: m.backendDir,
+        canRun: !!m.resolved && blocking(checks).length === 0,
+        configPreview: m.configText,
+        managedName: `${managedConverter.name}${managedConverter.version ? ` ${managedConverter.version}` : ''}`,
+      },
+      resolved: m.resolved,
+      outputPath: m.outputDir,
+      managed: m,
+    };
+  }
+
   if (!paths.converterPath) {
     checks.push({
       ok: false,
       label: `${GAMES[from].shortName} → ${GAMES[to].shortName} converter configured`,
-      detail: 'Set the converter path in Settings.',
+      detail: 'Install one on the Converters page, or set a custom converter command in Settings.',
     });
     return { pre: { fromGame: from, toGame: to, checks, command: null, cwd: null, canRun: false }, resolved: null, outputPath: null };
   }
@@ -129,8 +154,8 @@ function prepare(db: MegaDb, campaignId: number): Prepared {
   };
 }
 
-export function conversionPreflight(db: MegaDb, campaignId: number): ConversionPreflight {
-  return prepare(db, campaignId).pre;
+export function conversionPreflight(db: MegaDb, campaignId: number, store?: ConverterStore): ConversionPreflight {
+  return prepare(db, campaignId, store).pre;
 }
 
 /** Newest mtime of a path; for directories, looks two levels deep. */
@@ -162,6 +187,7 @@ export interface ConverterDeps {
   db: MegaDb;
   emitOutput: (e: ConverterOutputEvent) => void;
   emitFinished: (e: ConverterFinishedEvent) => void;
+  store?: ConverterStore;
 }
 
 export class ConversionManager {
@@ -177,7 +203,7 @@ export class ConversionManager {
   start(campaignId: number, opts: ConversionStartOptions): { runId: number } {
     const { db } = this.deps;
     if (this.isRunning(campaignId)) throw new UserError('A conversion is already running for this campaign.');
-    const { pre, resolved, outputPath } = prepare(db, campaignId);
+    const { pre, resolved, outputPath, managed } = prepare(db, campaignId, this.deps.store);
     if (!pre.canRun || !resolved) {
       const first = blocking(pre.checks)[0];
       throw new UserError(first ? `${first.label}: ${first.detail ?? 'failed'}` : 'Conversion is not ready.');
@@ -199,6 +225,15 @@ export class ConversionManager {
       this.deps.emitOutput({ runId, stream, text });
     };
 
+    if (managed) {
+      try {
+        stageManagedRun(managed);
+      } catch (e) {
+        db.finishConversionRun(runId, { exitCode: null, success: false, error: (e as Error).message, log: '', outputPath: null });
+        throw new UserError(`Could not prepare the converter: ${(e as Error).message}`);
+      }
+      append('system', `# ${managed.configPath}\n${managed.configText.replace(/^/gm, '#   ')}\n`);
+    }
     append('system', `$ ${resolved.display}\n  (cwd: ${resolved.cwd})\n\n`);
     db.addActivity(campaignId, 'convert', `Conversion ${GAMES[from].shortName} → ${GAMES[to].shortName} started`);
 
@@ -211,7 +246,7 @@ export class ConversionManager {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (e) {
-      this.finish(runId, campaignId, { from, to, code: null, error: (e as Error).message, log, outputPath, startedAt, opts, errors, warnings });
+      this.finish(runId, campaignId, { from, to, code: null, error: (e as Error).message, log, outputPath, startedAt, opts, errors, warnings, managed });
       return { runId };
     }
     const entry: Running = { child, campaignId, cancelled: false };
@@ -244,7 +279,7 @@ export class ConversionManager {
             : code !== 0
               ? `Converter exited with code ${code}`
               : null;
-      this.finish(runId, campaignId, { from, to, code, error, log, outputPath, startedAt, opts, errors, warnings });
+      this.finish(runId, campaignId, { from, to, code, error, log, outputPath, startedAt, opts, errors, warnings, managed });
     });
     return { runId };
   }
@@ -289,6 +324,7 @@ export class ConversionManager {
       opts: ConversionStartOptions;
       errors: number;
       warnings: number;
+      managed?: ManagedPrep;
     },
   ) {
     const { db } = this.deps;
@@ -296,8 +332,17 @@ export class ConversionManager {
     let newSavePath: string | null = null;
     const addMods: string[] = [];
 
-    // Verify the output really was produced by this run.
-    if (!error && r.outputPath) {
+    if (!error && r.managed) {
+      // Managed converters: move output/<name> into the next game's mod folder.
+      try {
+        const out = installManagedOutput(r.managed);
+        addMods.push(out.entry);
+        this.deps.emitOutput({ runId, stream: 'system', text: `\n→ Installed converted mod to ${out.location}\n` });
+      } catch (e) {
+        error = (e as Error).message;
+      }
+    } else if (!error && r.outputPath) {
+      // Verify the output really was produced by this run.
       if (!fs.existsSync(r.outputPath)) {
         error = `Converter exited cleanly but no output was found at ${r.outputPath}`;
       } else if (newestMtime(r.outputPath) + 2000 < r.startedAt) {

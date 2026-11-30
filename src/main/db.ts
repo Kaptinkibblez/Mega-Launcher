@@ -12,6 +12,7 @@ import type {
   CampaignStatus,
   ConversionRun,
   GamePathConfig,
+  ManagedConverter,
   ModsByGame,
   SaveSnapshot,
   SaveStats,
@@ -24,7 +25,7 @@ import { UserError } from './errors';
  * Schema migrations, applied in order and tracked with PRAGMA user_version.
  * Never edit a released migration — append a new one.
  */
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   // v1 — core model
   `
   CREATE TABLE campaigns (
@@ -113,6 +114,23 @@ const MIGRATIONS: string[] = [
   // v3 — launcher theme follows the campaign's country colours
   `ALTER TABLE campaigns ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'country';
    ALTER TABLE campaigns ADD COLUMN theme_color TEXT;`,
+  // v4 — converters installed into the launcher's own store
+  `CREATE TABLE converters (
+     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+     from_game      TEXT NOT NULL,
+     to_game        TEXT NOT NULL,
+     name           TEXT NOT NULL,
+     version        TEXT NOT NULL DEFAULT '',
+     dir            TEXT NOT NULL,
+     exe            TEXT NOT NULL,
+     source         TEXT NOT NULL,
+     origin         TEXT NOT NULL DEFAULT '',
+     installed_at   TEXT NOT NULL,
+     size_bytes     INTEGER NOT NULL DEFAULT 0,
+     overrides_json TEXT NOT NULL DEFAULT '{}'
+   );
+   ALTER TABLE game_paths ADD COLUMN converter_id INTEGER REFERENCES converters(id) ON DELETE SET NULL;
+   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
 ];
 
 const THEME_MODES: ThemeMode[] = ['country', 'custom', 'classic'];
@@ -187,6 +205,24 @@ function rowToPaths(r: Row): GamePathConfig {
     converterArgs: r.converter_args,
     converterWorkdir: r.converter_workdir,
     converterOutput: r.converter_output,
+    converterId: r.converter_id ?? null,
+  };
+}
+
+function rowToConverter(r: Row): ManagedConverter {
+  return {
+    id: r.id,
+    fromGame: r.from_game,
+    toGame: r.to_game,
+    name: r.name,
+    version: r.version,
+    dir: r.dir,
+    exe: r.exe,
+    source: r.source,
+    origin: r.origin,
+    installedAt: r.installed_at,
+    sizeBytes: r.size_bytes,
+    overrides: parseJson<Record<string, string>>(r.overrides_json, {}),
   };
 }
 
@@ -549,13 +585,14 @@ export class MegaDb {
     this.db
       .prepare(
         `INSERT INTO game_paths (game, install_path, save_dir, user_dir, launch_command, write_mod_load,
-           touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output)
-         VALUES (@game, @install, @saveDir, @userDir, @launch, @wml, @touch, @conv, @convArgs, @convCwd, @convOut)
+           touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output, converter_id)
+         VALUES (@game, @install, @saveDir, @userDir, @launch, @wml, @touch, @conv, @convArgs, @convCwd, @convOut, @convId)
          ON CONFLICT(game) DO UPDATE SET install_path=excluded.install_path, save_dir=excluded.save_dir,
            user_dir=excluded.user_dir, launch_command=excluded.launch_command,
            write_mod_load=excluded.write_mod_load, touch_save_on_launch=excluded.touch_save_on_launch,
            converter_path=excluded.converter_path, converter_args=excluded.converter_args,
-           converter_workdir=excluded.converter_workdir, converter_output=excluded.converter_output`,
+           converter_workdir=excluded.converter_workdir, converter_output=excluded.converter_output,
+           converter_id=excluded.converter_id`,
       )
       .run({
         game: cfg.game,
@@ -569,8 +606,60 @@ export class MegaDb {
         convArgs: typeof cfg.converterArgs === 'string' ? cfg.converterArgs.trim() : '',
         convCwd: s(cfg.converterWorkdir),
         convOut: s(cfg.converterOutput),
+        convId: cfg.converterId && this.getConverter(cfg.converterId) ? cfg.converterId : null,
       });
     return this.getGamePaths(cfg.game);
+  }
+
+  // ---------------- app settings ----------------
+
+  getSetting(key: string): string | null {
+    const r = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+    return r?.value ?? null;
+  }
+
+  setSetting(key: string, value: string | null) {
+    if (value === null || value === '') this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+    else this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+  }
+
+  // ---------------- converter store ----------------
+
+  addConverter(c: Omit<ManagedConverter, 'id' | 'installedAt' | 'overrides'>): ManagedConverter {
+    const info = this.db
+      .prepare(
+        `INSERT INTO converters (from_game, to_game, name, version, dir, exe, source, origin, installed_at, size_bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(c.fromGame, c.toGame, c.name, c.version, c.dir, c.exe, c.source, c.origin, now(), c.sizeBytes);
+    return this.getConverter(Number(info.lastInsertRowid))!;
+  }
+
+  getConverter(id: number): ManagedConverter | null {
+    const r = this.db.prepare('SELECT * FROM converters WHERE id = ?').get(id) as Row | undefined;
+    return r ? rowToConverter(r) : null;
+  }
+
+  listConverters(): ManagedConverter[] {
+    return (this.db.prepare('SELECT * FROM converters ORDER BY from_game, id DESC').all() as Row[]).map(rowToConverter);
+  }
+
+  setConverterOverrides(id: number, overrides: Record<string, string>): ManagedConverter {
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(overrides ?? {})) if (typeof v === 'string' && /^[\w.-]+$/.test(k)) clean[k] = v;
+    this.db.prepare('UPDATE converters SET overrides_json = ? WHERE id = ?').run(JSON.stringify(clean), id);
+    const c = this.getConverter(id);
+    if (!c) throw new UserError('Converter not found.');
+    return c;
+  }
+
+  deleteConverter(id: number) {
+    this.db.prepare('DELETE FROM converters WHERE id = ?').run(id);
+  }
+
+  /** Choose which managed converter a source game uses (null → custom command). */
+  selectConverter(game: GameId, id: number | null) {
+    this.db.prepare('UPDATE game_paths SET converter_id = ? WHERE game = ?').run(id, game);
   }
 
   // ---------------- snapshots ----------------

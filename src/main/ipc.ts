@@ -1,4 +1,7 @@
-import { BrowserWindow, dialog, ipcMain, shell, app } from 'electron';
+import { BrowserWindow, dialog, ipcMain, net, shell, app } from 'electron';
+import { archiveKind } from './converters/archive';
+import { converterDetails } from './converters/managed';
+import { ConverterStore, detectWine } from './converters/store';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,13 +47,22 @@ const IMAGE_MIME: Record<string, string> = {
 
 export function registerIpc(
   db: MegaDb,
-  dirs: { userData: string; logs: string },
+  dirs: { userData: string; logs: string; converterStore: string; bundledConverters: string | null },
 ): { conversions: ConversionManager; watcher: SaveWatcher } {
+  const store = new ConverterStore({
+    db,
+    storeDir: dirs.converterStore,
+    bundledDir: dirs.bundledConverters,
+    fetch: (input, init) => net.fetch(input as string, init),
+  });
+  const progress = (p: { stage: string; received?: number; total?: number }) => broadcast('converters:progress', p);
+  const wineInfo = () => ({ configured: db.getSetting('wine_path'), detected: detectWine(null)?.label ?? null });
   const watcher = new SaveWatcher(db, (e) => broadcast('saves:detected', e));
   const heraldry = new HeraldryService(db);
   const conversions = new ConversionManager({
     db,
     emitOutput: (e) => broadcast('convert:output', e),
+    store,
     emitFinished: (e) => {
       broadcast('convert:finished', e);
       // the campaign may now be in a different game with a different save folder
@@ -150,7 +162,7 @@ export function registerIpc(
   );
 
   // ---------- conversion ----------
-  handle('convert:preflight', (campaignId) => conversionPreflight(db, campaignId));
+  handle('convert:preflight', (campaignId) => conversionPreflight(db, campaignId, store));
   handle('convert:start', (campaignId, opts) => conversions.start(campaignId, opts ?? {}));
   handle('convert:cancel', (runId) => conversions.cancel(runId));
   handle('convert:runs', (campaignId) => db.listConversionRuns(campaignId));
@@ -203,6 +215,44 @@ export function registerIpc(
     if (!isGameId(req.game)) throw new UserError('Unknown game');
     return heraldry.resolve(req);
   });
+  // ---------- converter store ----------
+  handle('converters:info', () => store.info());
+  handle('converters:import', async (source) => {
+    const abs = expandHome(source);
+    const isDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
+    if (!isDir && !archiveKind(abs)) throw new UserError('Choose a converter release archive (.zip, .tar.gz, .7z) or an extracted converter folder.');
+    const c = await store.install(abs, 'imported', abs, progress);
+    return c;
+  });
+  handle('converters:installBundled', (name) => store.installBundled(name, progress));
+  handle('converters:download', (fromGame) => {
+    if (!isGameId(fromGame)) throw new UserError('Unknown game');
+    return store.downloadLatest(fromGame, progress);
+  });
+  handle('converters:remove', (id) => {
+    for (const c of db.listCampaigns()) if (conversions.isRunning(c.id)) throw new UserError('Wait for the running conversion to finish first.');
+    store.remove(id);
+  });
+  handle('converters:select', (game, id) => {
+    if (!isGameId(game)) throw new UserError('Unknown game');
+    if (id !== null) {
+      const c = db.getConverter(id);
+      if (!c || c.fromGame !== game) throw new UserError('That converter does not convert from this game.');
+    }
+    db.selectConverter(game, id);
+  });
+  handle('converters:details', (id, campaignId) => converterDetails(db, store, id, campaignId ? db.getCampaign(campaignId) : null));
+  handle('converters:overrides', (id, overrides, campaignId) => {
+    db.setConverterOverrides(id, overrides);
+    return converterDetails(db, store, id, campaignId ? db.getCampaign(campaignId) : null);
+  });
+  handle('converters:wine', () => wineInfo());
+  handle('converters:setWine', (winePath) => {
+    if (winePath && !fs.existsSync(expandHome(winePath))) throw new UserError(`Not found: ${winePath}`);
+    db.setSetting('wine_path', winePath ? expandHome(winePath) : null);
+    return wineInfo();
+  });
+
   handle('system:backup', () => db.backup('manual'));
   handle('system:backups', () => db.listBackups());
 

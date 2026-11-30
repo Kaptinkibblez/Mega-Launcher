@@ -142,6 +142,12 @@ export function GamePathForm({
             </div>
             <span className="text-xs text-slate-500">Native binary, AppImage or script — must be executable (chmod +x)</span>
           </div>
+          {value.converterId != null && (
+            <div className="mb-3 rounded-lg border border-brass-700/60 bg-ink-900 px-3 py-2 text-xs text-brass-200">
+              A converter from the launcher’s store is selected for this step (Converters page). The custom command below is only used
+              if you switch that step to “Custom command”.
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="label">Converter program</label>

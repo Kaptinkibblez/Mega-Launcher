@@ -4,7 +4,8 @@ import type { Campaign, SaveIdentity, TimelineEntry } from '../shared/types';
 import { applyTheme } from './lib/theme';
 import { MiniCrest, useHeraldry } from './components/Heraldry';
 import { call, hasBridge } from './lib/api';
-import { IconCommand, IconFlag, IconHistory, IconPlus, IconSettings } from './components/Icons';
+import { IconCommand, IconConvert, IconFlag, IconHistory, IconPlus, IconSettings } from './components/Icons';
+import { Converters } from './pages/Converters';
 import { useToast } from './components/Toast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Campaigns } from './pages/Campaigns';
@@ -13,7 +14,7 @@ import { History } from './pages/History';
 import { Settings } from './pages/Settings';
 import { Wizard } from './pages/Wizard';
 
-type View = 'dashboard' | 'history' | 'campaigns' | 'settings' | 'wizard';
+type View = 'dashboard' | 'history' | 'campaigns' | 'converters' | 'settings' | 'wizard';
 
 const ACTIVE_KEY = 'mega.activeCampaign';
 
@@ -139,7 +140,7 @@ export default function App() {
   }
 
   const noCampaigns = campaigns.length === 0;
-  const effectiveView: View = noCampaigns && view !== 'settings' ? 'wizard' : view;
+  const effectiveView: View = noCampaigns && view !== 'settings' && view !== 'converters' ? 'wizard' : view;
 
   return (
     <div className="flex h-full">
@@ -152,6 +153,7 @@ export default function App() {
           <NavButton active={effectiveView === 'dashboard'} onClick={() => setView('dashboard')} icon={<IconCommand />} label="Command Center" />
           <NavButton active={effectiveView === 'history'} onClick={() => setView('history')} icon={<IconHistory />} label="History" />
           <NavButton active={effectiveView === 'campaigns'} onClick={() => setView('campaigns')} icon={<IconFlag />} label="Campaigns" />
+          <NavButton active={effectiveView === 'converters'} onClick={() => setView('converters')} icon={<IconConvert />} label="Converters" />
           <NavButton active={effectiveView === 'settings'} onClick={() => setView('settings')} icon={<IconSettings />} label="Settings" />
         </nav>
 
@@ -219,6 +221,7 @@ export default function App() {
           <Campaigns campaigns={campaigns} activeId={activeId} onSelect={setActiveId} onNew={() => setView('wizard')} onChanged={refresh} heraldry={heraldry} />
         )}
         {effectiveView === 'settings' && <Settings initialGame={active?.currentGame} />}
+        {effectiveView === 'converters' && <Converters campaignId={active?.id ?? null} home={home} onOpenSettings={() => setView('settings')} />}
         </ErrorBoundary>
       </main>
     </div>

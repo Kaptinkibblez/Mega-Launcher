@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import BetterSqlite3 from 'better-sqlite3';
-import { MegaDb } from '../src/main/db';
+import { MegaDb, MIGRATIONS } from '../src/main/db';
 import { ConversionManager, conversionPreflight } from '../src/main/converter';
 import type { ConverterFinishedEvent } from '../src/shared/types';
 import { scanSaveSync } from '../src/main/saves/scan';
@@ -17,7 +17,7 @@ describe('MegaDb', () => {
   it('migrates, seeds game rows and round-trips campaigns', () => {
     const dir = tmp();
     const db = new MegaDb(path.join(dir, 'x.db'));
-    expect(db.schemaVersion).toBe(3);
+    expect(db.schemaVersion).toBe(4);
     expect(db.listGamePaths().map((g) => g.game)).toEqual(['ck3', 'eu4', 'vic3', 'hoi4']);
     const c = db.createCampaign({
       name: 'Nordic Ascendancy',
@@ -178,21 +178,26 @@ describe('backups and migrations', () => {
   it('upgrades a v1 database, taking a backup first', () => {
     const dir = tmp();
     const file = path.join(dir, 'm.db');
-    const db = new MegaDb(file);
-    db.createCampaign({ name: 'Old', startingGame: 'ck3', countryName: 'Leon', countryTag: 'k_leon' });
-    // simulate a database written by v1 of the schema
-    db.db.exec('ALTER TABLE campaigns DROP COLUMN auto_scan; ALTER TABLE campaigns DROP COLUMN theme_mode; ALTER TABLE campaigns DROP COLUMN theme_color;')
-    db.db.pragma('user_version = 1');
-    db.close();
+    // a database exactly as schema v1 left it
+    const raw = new BetterSqlite3(file);
+    raw.exec(MIGRATIONS[0]);
+    raw.pragma('user_version = 1');
+    raw
+      .prepare(
+        `INSERT INTO campaigns (name, starting_game, current_game, country_name, country_tag, created_at, updated_at)
+         VALUES ('Old', 'ck3', 'ck3', 'Leon', 'k_leon', '2026-01-01', '2026-01-01')`,
+      )
+      .run();
+    raw.close();
 
     const db2 = new MegaDb(file);
-    expect(db2.schemaVersion).toBe(3);
+    expect(db2.schemaVersion).toBe(MIGRATIONS.length);
     expect(db2.listCampaigns()[0].autoScan).toBe(false);
     expect(db2.listCampaigns()[0].themeMode).toBe('country');
     expect(db2.updateCampaign(db2.listCampaigns()[0].id, { autoScan: true }).autoScan).toBe(true);
     const backups = db2.listBackups();
     expect(backups).toHaveLength(1);
-    expect(backups[0].path).toMatch(/pre-v3\.db$/);
+    expect(backups[0].path).toMatch(new RegExp(`pre-v${MIGRATIONS.length}\\.db$`));
     // the backup is a complete, openable copy of the pre-upgrade data
     const old = new BetterSqlite3(backups[0].path, { readonly: true });
     expect(old.pragma('user_version', { simple: true })).toBe(1);

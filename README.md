@@ -33,6 +33,9 @@ sudo pacman -S --needed fuse2
 
 # Steam lives in [multilib]; enable it in /etc/pacman.conf first if you haven't
 sudo pacman -S --needed steam
+
+# to run the community converters (they ship Windows builds) — or rely on Steam's Proton
+sudo pacman -S --needed wine libarchive
 ```
 
 Node 22 or newer is required.
@@ -177,40 +180,87 @@ the launcher never kills the game.
 
 ---
 
-## Conversion handoff
+## Converter store (all-in-one)
 
-Each game except HOI4 has a converter section in **Settings** for converting *from* that game to the next one:
+Converters live **inside the launcher**: a managed store at `~/.local/share/mega-launcher/converters`
+(respects `$XDG_DATA_HOME`; override with `MEGA_CONVERTER_STORE`). Open the **Converters** page to fill it:
 
-| Field | Notes |
+| Source | How |
 | --- | --- |
-| Converter program | a native binary, AppImage or script; it must be executable (`chmod +x`) |
-| Arguments | optional, with placeholders, e.g. `--save "{save}" --output "{output}"` |
-| Working directory | defaults to the converter's folder |
-| Expected output | where the converter writes its result; may use `{tag}`, `{country}`, `{campaign}` |
+| **Import archive…** | the release `.zip` exactly as downloaded (e.g. `EU4ToVic3-0.9Iasi-win-x64.zip`), or `.tar.*` / `.7z` |
+| **Import folder…** | an extracted converter, or a native Linux build you compiled with the repo's `build_linux.sh` |
+| **Bundled with the launcher** | archives shipped inside the AppImage/deb (see below), installed with one click |
+| **Download latest from GitHub…** | opt-in. Fetches the newest release from github.com/ParadoxGameConverters, preferring a Linux build, otherwise `win-x64.zip`. This is the only network feature, and it asks before connecting |
 
-The community converters ([ParadoxGameConverters](https://github.com/ParadoxGameConverters): CK3ToEU4, EU4ToVic3,
-Vic3ToHoI4) read `configuration.txt` from their working directory. The usual approach: run their Frontend once to
-generate `configuration.txt`, then point Mega Launcher at the converter backend binary with **empty arguments** and its
-folder as the working directory. Their output is a **mod** (e.g. `…/Victoria 3/mod/Converted_Sweden` plus
-`Converted_Sweden.mod`), not a save.
+Each converter is unpacked into its own folder in the store. Executable bits that zips lose are restored, the layout is
+inspected (`Configuration/fronter-configuration.txt`, the backend `…Converter[.exe]`, `version.txt`), and the first
+converter for a step is selected automatically. Each step (CK3→EU4, EU4→Vic3, Vic3→HOI4) uses either a store converter or a
+**custom command**, which keeps the original Settings fields.
+
+### Running without the GUI frontend
+
+When you press **Convert**, the launcher does what the converters' own frontend (Fronter) would:
+
+1. Reads `Configuration/fronter-options.txt` and fills every required folder/file/option from your campaign: game installs
+   (matched by Steam app id), Paradox user folders, the current save (only one with the right extension), and defaults for
+   options. `output_name` is derived from the campaign name. Values can be overridden per converter under **Configure**, which
+   also previews the exact `configuration.txt`. Converters without fronter files get the conventional keys
+   (`SaveGame`, `EU4directory`, `targetGameModPath`, …) with a warning.
+2. Writes `configuration.txt` next to the backend and clears stale `output/<name>` from an earlier run.
+3. Runs the backend in its folder, streaming output live.
+4. On success, copies `output/<name>/` and `<name>.mod` into the next game's `mod/` folder, points the descriptor's `path` at it,
+   adds `mod/<name>.mod` to the campaign's mod list, and advances the campaign.
+
+### Windows builds and Wine
+
+ParadoxGameConverters currently publish **Windows builds only**. The launcher runs `.exe` backends through Wine, in a private
+prefix inside the store (`converters/.wineprefix`, `WINEDEBUG=-all`), so your other Wine setups are untouched. Paths in
+`configuration.txt` are written as `Z:\…` for Wine. Wine is found automatically: system `wine`, otherwise the wine binary
+inside a Steam Proton install (Proton Experimental preferred). You can also set a path on the Converters page.
+
+```bash
+sudo pacman -S wine            # needs [multilib]; or just have Proton installed in Steam
+```
+
+Native Linux backends run directly. Building one from source with the repo's `build_linux.sh` and importing the folder avoids Wine entirely.
+
+### All-in-one builds (converters shipped inside the AppImage)
+
+```bash
+npm run fetch-converters   # downloads the latest CK3ToEU4 / EU4ToVic3 / Vic3ToHoI4 releases into ./converters
+npm run dist:aio           # fetch + build AppImage/deb with them bundled
+```
+
+Anything in `converters/` is packaged as `resources/converters`. Because AppImages are read-only and converters write next to
+their backend, bundled converters are copied into the writable store on first use (**Install bundled …**). Set
+`GITHUB_TOKEN` if you hit the GitHub API rate limit. Check each converter's license before redistributing builds that include them.
+
+## Conversion handoff
 
 What happens when you press **Convert to [next game]**:
 
-1. **Pre-flight checks**: the final save exists, the converter is executable, the working directory exists and the output path is set.
-   The exact command is shown before anything runs.
+1. **Pre-flight checks**:
+   - **store converter**: backend present, Wine available for Windows builds, every required setting filled
+   - **custom command**: executable, working directory, output path
+
+   The exact command (and `configuration.txt`) is shown before anything runs.
 2. The converter runs with stdout/stderr **streamed live** (stderr in red). You can **cancel**, which stops the whole process group.
-3. Success requires exit code 0 **and**, if an output path is configured, output that exists and was written during this run.
+3. Success requires exit code 0 **and** output that this run produced: `output/<name>` for store converters, or the
+   configured output path for custom commands.
 4. On success, in a single transaction:
    - the current era is closed with its final stats snapshot;
    - a new era opens for the next game;
    - the output is recorded:
-     - a `.v3`/`.eu4`/`.hoi4` save becomes the campaign save;
-     - a `.mod` file or mod folder is appended to the next game's mod list, and the campaign waits for a save (*Awaiting first save*).
+     - a save becomes the campaign save;
+     - a mod is added to the next game's mod list, and the campaign waits for its first save (*Awaiting first save*).
 5. On failure **nothing changes**. The full log is kept in **History → Conversions**.
 
 After a mod-producing conversion: start the new game with the converted mod enabled, save once, then use **Scan latest**.
 
----
+### Custom converter commands
+
+For anything not in the store, each game in **Settings** still has a custom converter command (program, arguments with
+placeholders, working directory, expected output). See the placeholder table above.
 
 ## Save parsing
 
@@ -270,6 +320,7 @@ content is read from the install's `game/` folder.
 | `save_snapshots` | id, campaign_id, game, save_path, stats_json, timestamp |
 | `game_paths` | game, install_path, save_dir, user_dir, launch_command, write_mod_load, touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output |
 | `timeline` | one row per era: game, status, start/end, identity, final save and final stats |
+| `converters` | store installs: steps, version, folder, backend, source, overrides |
 | `conversion_runs` | command, cwd, exit code, success, error, full log, output path |
 | `activity` | launches, scans, conversions and errors per campaign |
 
@@ -291,6 +342,7 @@ src/
     detect.ts      Steam library / install / save folder detection
     campaignSaves.ts  scan-into-campaign + save-folder watcher (debounced, waits for writes to finish)
     saves/         clausewitz parser, container (zip/binary detection), per-game extractors, worker
+    converters/    store (install/import/download), archive extraction, Fronter parsing, headless runs
     heraldry/      TGA/DDS decoders + PNG encoder, colour parsing, CoA compositor, game/mod file lookups
   preload/       contextBridge with an allow-list of channels
   renderer/      React UI (Dashboard, Wizard, Settings, History, Campaigns)

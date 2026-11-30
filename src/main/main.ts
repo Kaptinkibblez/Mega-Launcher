@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MegaDb } from './db';
 import { registerIpc } from './ipc';
+import { defaultStoreDir } from './converters/store';
 import type { ConversionManager } from './converter';
 import type { SaveWatcher } from './campaignSaves';
 
@@ -131,7 +132,13 @@ if (!gotLock) {
     }
     db.failInterruptedRuns();
     db.backupIfStale();
-    ({ conversions, watcher } = registerIpc(db, { userData, logs: path.join(userData, 'logs') }));
+    ({ conversions, watcher } = registerIpc(db, {
+      userData,
+      logs: path.join(userData, 'logs'),
+      converterStore: defaultStoreDir(),
+      // converters shipped with the launcher (electron-builder extraResources → resources/converters)
+      bundledConverters: app.isPackaged ? path.join(process.resourcesPath, 'converters') : path.join(app.getAppPath(), 'converters'),
+    }));
     createWindow();
   });
 

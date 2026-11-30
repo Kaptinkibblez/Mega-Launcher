@@ -29,10 +29,20 @@ const CHANNELS: IpcChannel[] = [
   'shell:reveal',
   'system:info',
   'heraldry:resolve',
+  'converters:info',
+  'converters:import',
+  'converters:installBundled',
+  'converters:download',
+  'converters:remove',
+  'converters:select',
+  'converters:details',
+  'converters:overrides',
+  'converters:wine',
+  'converters:setWine',
   'system:backup',
   'system:backups',
 ];
-const EVENTS: IpcEventName[] = ['convert:output', 'convert:finished', 'saves:detected', 'game:exited'];
+const EVENTS: IpcEventName[] = ['convert:output', 'convert:finished', 'saves:detected', 'converters:progress', 'game:exited'];
 
 const api: MegaApi = {
   invoke(channel, ...args) {

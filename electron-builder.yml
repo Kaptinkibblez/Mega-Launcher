@@ -9,6 +9,13 @@ files:
   - package.json
   - build/icon.png
   - "!**/*.map"
+extraResources:
+  # converters bundled with the launcher (see converters/README.md)
+  - from: converters
+    to: converters
+    filter:
+      - "**/*"
+      - "!README.md"
 asarUnpack:
   - "**/node_modules/better-sqlite3/**"
 artifactName: ${name}-${version}-${arch}.${ext}

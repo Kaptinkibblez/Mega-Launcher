@@ -83,6 +83,71 @@ export interface GamePathConfig {
   converterWorkdir: string;
   /** Where the converter writes its result (save file, .mod file, or mod directory). */
   converterOutput: string;
+  /** Managed converter from the launcher's store; null = use the custom command fields above. */
+  converterId: number | null;
+}
+
+// ---------- converter store ----------
+
+export type ConverterSource = 'bundled' | 'imported' | 'downloaded';
+
+export interface ManagedConverter {
+  id: number;
+  fromGame: GameId;
+  toGame: GameId;
+  name: string;
+  version: string;
+  /** Install root inside the launcher's converter store. */
+  dir: string;
+  /** Backend executable (absolute). */
+  exe: string;
+  source: ConverterSource;
+  /** Archive path, folder or URL it was installed from. */
+  origin: string;
+  installedAt: string;
+  sizeBytes: number;
+  /** User overrides for configuration.txt keys. */
+  overrides: Record<string, string>;
+}
+
+/** A field the converter's frontend would normally ask for (from fronter-options.txt). */
+export interface ConverterField {
+  key: string;
+  kind: 'folder' | 'file' | 'option' | 'text';
+  label: string;
+  /** Value the launcher will write. */
+  value: string;
+  /** Where the value came from. */
+  source: 'auto' | 'default' | 'override' | 'missing';
+  choices?: string[];
+  mandatory: boolean;
+}
+
+export interface ConverterDetails {
+  converter: ManagedConverter;
+  fields: ConverterField[];
+  /** configuration.txt exactly as it would be written now (for the active campaign, if any). */
+  configPreview: string;
+  hasFronterOptions: boolean;
+  warnings: string[];
+}
+
+export interface BundledConverter {
+  /** File or folder name inside the launcher's bundled converters directory. */
+  name: string;
+  path: string;
+  fromGame: GameId | null;
+  toGame: GameId | null;
+  installed: boolean;
+}
+
+export interface ConverterStoreInfo {
+  storeDir: string;
+  converters: ManagedConverter[];
+  bundled: BundledConverter[];
+  /** Per source game, the selected managed converter id (null = custom command). */
+  selected: Partial<Record<GameId, number | null>>;
+  tools: { bsdtar: boolean; tar: boolean; unzip: boolean; sevenZip: boolean };
 }
 
 export interface Kpi {
@@ -265,6 +330,9 @@ export interface ConversionPreflight {
   command: string | null;
   cwd: string | null;
   canRun: boolean;
+  /** Set when a managed converter from the store will run: the configuration.txt it gets. */
+  configPreview?: string;
+  managedName?: string;
 }
 
 export interface ConversionStartOptions {
