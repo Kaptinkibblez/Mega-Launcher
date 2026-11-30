@@ -1,0 +1,286 @@
+# Mega Launcher
+
+A local desktop launcher and command center for Paradox **mega-campaigns** —
+**Crusader Kings III → Europa Universalis IV → Victoria 3 → Hearts of Iron IV** — built for Linux (Arch first).
+
+- **Campaign wizard**: name, starting game, country name/tag, emblem, per-game mod lists, game/converter paths.
+- **Command center**: your country name and era front and centre, stats from the latest save
+  (prestige, development, military, economy, tech), the CK3→HOI4 chain, a timeline of finished eras, and the current save.
+- **Game launching**: runs your exact command (native binary, `steam -applaunch …`, Proton, or a `.desktop` Exec line) as your normal user.
+- **Conversion, manual only**: one *Convert to [next game]* button runs your converter, streams stdout/stderr live,
+  checks that the output was written, and only then moves the campaign to the next game.
+- **Save scanning**: reads `.ck3`, `.eu4`, `.v3` and `.hoi4` saves (plaintext or zipped) and stores a snapshot for each scan.
+  Binary/ironman saves fall back to file metadata only.
+- Fully **offline**. Everything lives in one local SQLite file.
+
+Stack: Electron 42 · React 18 · TypeScript · Tailwind 3 · better-sqlite3 · Vite.
+
+---
+
+## Arch Linux setup
+
+```bash
+# runtime + build tools
+sudo pacman -S --needed nodejs npm git
+
+# only needed if better-sqlite3 has to compile from source (no prebuilt binary for your Electron)
+sudo pacman -S --needed base-devel python
+
+# only needed to run the AppImage build (AppImages use FUSE 2)
+sudo pacman -S --needed fuse2
+
+# Steam lives in [multilib]; enable it in /etc/pacman.conf first if you haven't
+sudo pacman -S --needed steam
+```
+
+Node 22 or newer is required.
+
+### Run from source
+
+```bash
+git clone https://github.com/kaptinkibblez/mega-launcher.git
+cd mega-launcher
+npm install          # postinstall rebuilds better-sqlite3 for Electron's ABI
+npm run dev          # Vite + tsc watch + Electron with hot reload
+```
+
+To run a production build without packaging it:
+
+```bash
+npm run build && npm start
+```
+
+If `npm install` printed an error about the Electron binary (for example because a download was blocked), run
+`node node_modules/electron/install.js` and then `npx electron-builder install-app-deps`.
+
+### Package it (electron-builder)
+
+```bash
+npm run dist:appimage   # release/mega-launcher-<ver>-x86_64.AppImage
+npm run dist:dir        # release/linux-unpacked/ (plain folder, no FUSE needed)
+npm run dist:deb        # .deb fallback (Debian/Ubuntu; on Arch prefer the AppImage or dir build)
+npm run dist            # all three
+```
+
+Run the AppImage:
+
+```bash
+chmod +x release/mega-launcher-*.AppImage
+./release/mega-launcher-*.AppImage
+# no FUSE 2? run it without mounting:
+APPIMAGE_EXTRACT_AND_RUN=1 ./release/mega-launcher-*.AppImage
+```
+
+For a menu entry with the `dir` build, copy `release/linux-unpacked` to e.g. `~/.local/opt/mega-launcher` and
+create `~/.local/share/applications/mega-launcher.desktop`:
+
+```ini
+[Desktop Entry]
+Name=Mega Launcher
+Exec=/home/YOU/.local/opt/mega-launcher/mega-launcher %U
+Icon=/home/YOU/.local/opt/mega-launcher/icon.png
+Type=Application
+Categories=Game;
+StartupWMClass=mega-launcher
+```
+
+(Copy `build/icon.png` from the repo to `~/.local/opt/mega-launcher/icon.png`.)
+
+**Wayland:** Electron 42 picks Wayland automatically on most compositors. If the window looks blurry, start it with
+`--ozone-platform=wayland`.
+
+### Where your data lives
+
+| What | Path |
+| --- | --- |
+| Database | `~/.config/mega-launcher/megacampaign.db` (override with `MEGA_LAUNCHER_DB=/path/to.db`) |
+| Game launch logs | `~/.config/mega-launcher/logs/<game>-launch.log` |
+
+Back up the `.db` file to keep your campaign history. The launcher never modifies or deletes your saves.
+
+---
+
+## Configuring games
+
+Open **Settings** and click **Auto-detect Steam paths**. It looks in `~/.local/share/Steam`, `~/.steam/steam`,
+Flatpak Steam and every library listed in `libraryfolders.vdf`, and only fills empty fields. Review the values and save each game.
+
+| Field | Meaning |
+| --- | --- |
+| Install folder | e.g. `~/.local/share/Steam/steamapps/common/Europa Universalis IV` |
+| Save games folder | used by **Scan latest** |
+| User-data folder | where `dlc_load.json` and `mod/` live |
+| Launch command | the exact command to run |
+| Write mods to `dlc_load.json` | optional; writes the campaign mod list before launch and backs up the original once as `*.mega-backup` |
+| Mark save as most recent | optional; bumps the campaign save's mtime so `-continuelastsave` is more likely to load it |
+
+Default Linux locations:
+
+| Game | Native build | Save folder |
+| --- | --- | --- |
+| CK3 | `binaries/ck3` | `~/.local/share/Paradox Interactive/Crusader Kings III/save games` |
+| EU4 | `eu4` | `~/.local/share/Paradox Interactive/Europa Universalis IV/save games` |
+| Vic3 | none, Proton only | `~/.local/share/Steam/steamapps/compatdata/529340/pfx/drive_c/users/steamuser/Documents/Paradox Interactive/Victoria 3/save games` |
+| HOI4 | `hoi4` | `~/.local/share/Paradox Interactive/Hearts of Iron IV/save games` |
+
+### Example launch commands
+
+The command runs **without a shell**, under your normal user:
+
+- POSIX quoting works, so quote paths that contain spaces.
+- Leading `VAR=value` pairs become environment variables, and `$HOME`/`~` are expanded.
+- `{placeholders}` are substituted one argument at a time, so a save name with spaces or quotes can't break the command or inject one.
+- A path to a `.desktop` file runs that file's `Exec=` line. Field codes like `%U` are dropped.
+
+```bash
+# Through Steam (recommended: Steam handles DLC, Proton and the overlay)
+steam -applaunch 236850 -continuelastsave            # EU4
+steam -applaunch 1158310 -continuelastsave           # CK3
+steam -applaunch 529340                              # Vic3 (Proton, configured in Steam)
+steam -applaunch 394360 -continuelastsave            # HOI4
+xdg-open steam://rungameid/236850                    # via URL handler
+flatpak run com.valvesoftware.Steam -applaunch 236850
+
+# Native Linux binaries
+"{install}/eu4" -continuelastsave
+"{install}/binaries/ck3" -continuelastsave
+gamemoderun "{install}/hoi4" -continuelastsave        # with Feral GameMode
+
+# Proton without the Steam client UI (Vic3)
+STEAM_COMPAT_CLIENT_INSTALL_PATH="$HOME/.local/share/Steam" STEAM_COMPAT_DATA_PATH="$HOME/.local/share/Steam/steamapps/compatdata/529340" "$HOME/.local/share/Steam/steamapps/common/Proton - Experimental/proton" run "{install}/binaries/victoria3.exe"
+
+# Reuse an existing desktop entry
+~/.local/share/applications/steam_app_236850.desktop
+```
+
+Before spawning, the launcher checks that the program exists and has the executable bit. If it doesn't, you get the
+exact `chmod +x …` command to fix it rather than an opaque failure. Games are started detached (their own process group), so closing
+the launcher never kills the game.
+
+### Placeholders
+
+| Token | Value |
+| --- | --- |
+| `{save}` / `{save_dir}` / `{save_name}` | current campaign save path / its folder / file name without extension |
+| `{install}` | install path of the current game |
+| `{target_install}` | install path of the next game (converters) |
+| `{output}` | converter's expected output path |
+| `{mods}` | campaign mod list for the game, one argument per mod (joined with spaces inside a larger token) |
+| `{tag}` / `{country}` / `{campaign}` | campaign identity |
+| `{steam_app_id}` | Steam App ID of the current game |
+
+---
+
+## Conversion handoff
+
+Each game except HOI4 has a converter section in **Settings** for converting *from* that game to the next one:
+
+| Field | Notes |
+| --- | --- |
+| Converter program | a native binary, AppImage or script; it must be executable (`chmod +x`) |
+| Arguments | optional, with placeholders, e.g. `--save "{save}" --output "{output}"` |
+| Working directory | defaults to the converter's folder |
+| Expected output | where the converter writes its result; may use `{tag}`, `{country}`, `{campaign}` |
+
+The community converters ([ParadoxGameConverters](https://github.com/ParadoxGameConverters): CK3ToEU4, EU4ToVic3,
+Vic3ToHoI4) read `configuration.txt` from their working directory. The usual approach: run their Frontend once to
+generate `configuration.txt`, then point Mega Launcher at the converter backend binary with **empty arguments** and its
+folder as the working directory. Their output is a **mod** (e.g. `…/Victoria 3/mod/Converted_Sweden` plus
+`Converted_Sweden.mod`), not a save.
+
+What happens when you press **Convert to [next game]**:
+
+1. **Pre-flight checks**: the final save exists, the converter is executable, the working directory exists and the output path is set.
+   The exact command is shown before anything runs.
+2. The converter runs with stdout/stderr **streamed live** (stderr in red). You can **cancel**, which stops the whole process group.
+3. Success requires exit code 0 **and**, if an output path is configured, output that exists and was written during this run.
+4. On success, in a single transaction:
+   - the current era is closed with its final stats snapshot;
+   - a new era opens for the next game;
+   - the output is recorded:
+     - a `.v3`/`.eu4`/`.hoi4` save becomes the campaign save;
+     - a `.mod` file or mod folder is appended to the next game's mod list, and the campaign waits for a save (*Awaiting first save*).
+5. On failure **nothing changes**. The full log is kept in **History → Conversions**.
+
+After a mod-producing conversion: start the new game with the converted mod enabled, save once, then use **Scan latest**.
+
+---
+
+## Save parsing
+
+| Save type | Result |
+| --- | --- |
+| Plaintext, uncompressed or zipped (EU4 `EU4txt`, HOI4 `HOI4txt`, CK3/Vic3 `SAV…` text) | Country, tag, date, version and the five KPI groups where the format has them |
+| Binary / ironman (`EU4bin`, `HOI4bin`, binary `SAV…`) | File metadata only, with a clear warning. The binary token format is undocumented |
+
+Parsing runs in a worker thread with a timeout, so a 100 MB+ gamestate never freezes the UI. The parser indexes the file
+and only builds trees for the blocks it needs (for example `countries → SWE`). Every field is optional: when a patch
+renames something, that stat shows as "not available" instead of the scan failing.
+
+| | Prestige | Development | Military | Economy | Tech |
+| --- | --- | --- | --- | --- | --- |
+| CK3 | prestige | titles held | martial skill | gold | learning skill |
+| EU4 | prestige | development | regiments / manpower | treasury, income | ADM/DIP/MIL |
+| Vic3 | prestige | literacy | army power | GDP | innovation |
+| HOI4 | political power | states owned | divisions / manpower | civ/mil factories | techs researched |
+
+Tip: EU4 and HOI4 non-ironman saves are plaintext by default. CK3 and Victoria 3 usually write binary saves; plaintext saves
+are typically produced when the game runs with `-debug_mode`. Vic3 extraction is best-effort.
+
+---
+
+## Data model (SQLite)
+
+| Table | Columns |
+| --- | --- |
+| `campaigns` | id, name, starting_game, current_game, country_name, country_tag, created_at, updated_at, emblem_path, mods_json, current_save_path, status, notes, sync_identity |
+| `save_snapshots` | id, campaign_id, game, save_path, stats_json, timestamp |
+| `game_paths` | game, install_path, save_dir, user_dir, launch_command, write_mod_load, touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output |
+| `timeline` | one row per era: game, status, start/end, identity, final save and final stats |
+| `conversion_runs` | command, cwd, exit code, success, error, full log, output path |
+| `activity` | launches, scans, conversions and errors per campaign |
+
+Migrations are versioned with `PRAGMA user_version` and run in a transaction. WAL mode and foreign keys are on.
+
+## Project layout
+
+```
+src/
+  shared/        games.ts (chain metadata), types.ts, ipc.ts (typed channel contract)
+  main/          Electron main process
+    main.ts        window, single-instance lock, lifecycle
+    db.ts          better-sqlite3 schema, migrations, repository
+    ipc.ts         IPC handlers
+    commandLine.ts POSIX tokenizer, placeholders, .desktop Exec, executable checks
+    launcher.ts    launch preflight, dlc_load.json writer, detached spawn
+    converter.ts   conversion runner, output verification, campaign advance
+    detect.ts      Steam library / install / save folder detection
+    saves/         clausewitz parser, container (zip/binary detection), per-game extractors, worker
+  preload/       contextBridge with an allow-list of channels
+  renderer/      React UI (Dashboard, Wizard, Settings, History, Campaigns)
+tests/           vitest: parser, containers, command line; *.electron.test.ts: DB + conversion flow
+```
+
+The renderer runs sandboxed with `contextIsolation` and no Node access. It talks to the main process only through the typed
+IPC allow-list in `preload.ts`.
+
+## Tests
+
+```bash
+npm test          # parser, save containers, command-line handling (plain Node)
+npm run test:db   # SQLite layer + full conversion flow, run inside Electron's Node (native module ABI)
+npm run typecheck
+```
+
+## Troubleshooting
+
+- **`NODE_MODULE_VERSION` mismatch / better-sqlite3 fails to load**: run `npx electron-builder install-app-deps`.
+  Electron and better-sqlite3 are pinned together (Electron 42 ↔ better-sqlite3 12.11, which ships prebuilt binaries).
+  If you bump Electron, bump better-sqlite3 to a release that supports it. Otherwise it compiles from source, which needs `base-devel` and `python`.
+- **"Permission denied" launching a converter**: `chmod +x` the file. If it already is executable, check that the drive
+  isn't mounted `noexec` (common for `/tmp` and some external drives).
+- **AppImage converter won't start**: install `fuse2`, or add `APPIMAGE_EXTRACT_AND_RUN=1` to the front of the command.
+- **Scripts fail with "not a valid executable"**: add a shebang line such as `#!/bin/sh` or `#!/usr/bin/env python3`.
+- **Electron sandbox error on start**: on Arch, unprivileged user namespaces are enabled by default, so this is rare. As a fallback,
+  run with `--no-sandbox`.
+- **`-continuelastsave` loads the wrong save**: enable *Mark campaign save as most recent* for that game in Settings.

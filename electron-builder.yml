@@ -1,0 +1,26 @@
+appId: io.github.megalauncher
+productName: Mega Launcher
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - build/icon.png
+  - "!**/*.map"
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
+artifactName: ${name}-${version}-${arch}.${ext}
+linux:
+  icon: build/icon.png
+  syncDesktopName: true
+  target:
+    - AppImage
+    - deb
+    - dir
+  category: Game
+  executableName: mega-launcher
+  synopsis: Paradox mega-campaign command center
+  description: Launch, track and convert CK3 → EU4 → Vic3 → HOI4 mega-campaigns.
+  maintainer: Mega Launcher contributors

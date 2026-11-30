@@ -1,0 +1,51 @@
+{
+  "name": "mega-launcher",
+  "productName": "Mega Launcher",
+  "desktopName": "mega-launcher.desktop",
+  "version": "0.1.0",
+  "description": "Local launcher and command center for Paradox mega-campaigns (CK3 → EU4 → Vic3 → HOI4) on Linux.",
+  "main": "dist-electron/main/main.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "author": "Mega Launcher contributors",
+  "homepage": "https://github.com/kaptinkibblez/mega-launcher",
+  "scripts": {
+    "postinstall": "electron-builder install-app-deps",
+    "dev": "npm run build:main && concurrently -k -n vite,tsc,electron \"vite\" \"tsc -p tsconfig.node.json --watch --preserveWatchOutput\" \"wait-on tcp:5173 dist-electron/main/main.js && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "build:main": "tsc -p tsconfig.node.json",
+    "build:renderer": "vite build",
+    "build": "npm run typecheck && npm run build:main && npm run build:renderer",
+    "start": "electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run",
+    "test:db": "cross-env ELECTRON_RUN_AS_NODE=1 electron node_modules/vitest/vitest.mjs run --config vitest.electron.config.ts",
+    "dist": "npm run build && electron-builder --linux",
+    "dist:appimage": "npm run build && electron-builder --linux AppImage",
+    "dist:deb": "npm run build && electron-builder --linux deb",
+    "dist:dir": "npm run build && electron-builder --linux dir"
+  },
+  "dependencies": {
+    "better-sqlite3": "12.11.1",
+    "fflate": "0.8.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "22.20.7",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "autoprefixer": "10.7.1",
+    "concurrently": "9.2.5",
+    "cross-env": "7.0.3",
+    "electron": "42.11.18",
+    "electron-builder": "26.18.0",
+    "postcss": "8.5.34",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "tailwindcss": "3.4.19",
+    "typescript": "5.9.3",
+    "vite": "6.4.6",
+    "vitest": "3.2.7",
+    "wait-on": "8.0.5"
+  }
+}

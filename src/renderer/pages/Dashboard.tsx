@@ -1,0 +1,405 @@
+import { useCallback, useEffect, useState } from 'react';
+import { GAMES, eraLabel, nextGame } from '../../shared/games';
+import type { ActivityEntry, Campaign, CheckItem, SaveSnapshot, TimelineEntry } from '../../shared/types';
+import { call, on } from '../lib/api';
+import { basename, formatBytes, timeAgo } from '../lib/format';
+import { ChainProgress } from '../components/ChainProgress';
+import { Checks } from '../components/Checks';
+import { ConvertModal } from '../components/ConvertModal';
+import { IconConvert, IconFile, IconFlag, IconHistory, IconPlay, IconReveal, IconScan, IconWarn } from '../components/Icons';
+import { Modal } from '../components/Modal';
+import { StatGrid } from '../components/StatGrid';
+import { Timeline } from '../components/Timeline';
+import { useToast } from '../components/Toast';
+
+const STATUS_LABEL: Record<Campaign['status'], { text: string; cls: string }> = {
+  active: { text: 'Campaign in progress', cls: 'border-emerald-800 text-emerald-300' },
+  ready_to_convert: { text: 'Ready to convert', cls: 'border-brass-600 text-brass-300' },
+  awaiting_save: { text: 'Awaiting first save', cls: 'border-sky-800 text-sky-300' },
+  concluded: { text: 'Mega-campaign concluded', cls: 'border-brass-500 text-brass-200' },
+};
+
+const ACTIVITY_DOT: Record<ActivityEntry['kind'], string> = {
+  create: 'bg-brass-400',
+  launch: 'bg-emerald-400',
+  convert: 'bg-violet-400',
+  scan: 'bg-sky-400',
+  status: 'bg-slate-400',
+  error: 'bg-red-400',
+};
+
+export function Dashboard({
+  campaign,
+  home,
+  onChanged,
+  onNavigate,
+}: {
+  campaign: Campaign;
+  home: string;
+  onChanged: () => void;
+  onNavigate: (v: 'history' | 'settings') => void;
+}) {
+  const toast = useToast();
+  const [snapshot, setSnapshot] = useState<SaveSnapshot | null>(null);
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [activity, setActivity] = useState<ActivityEntry[]>([]);
+  const [emblem, setEmblem] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [launchFailure, setLaunchFailure] = useState<{ error: string; checks: CheckItem[]; command?: string } | null>(null);
+  const [showConvert, setShowConvert] = useState(false);
+  const [running, setRunning] = useState<number | null>(null);
+
+  const game = GAMES[campaign.currentGame];
+  const next = nextGame(campaign.currentGame);
+
+  const load = useCallback(async () => {
+    const [snaps, tl, act, emb] = await Promise.all([
+      call('saves:snapshots', campaign.id, 1),
+      call('campaigns:timeline', campaign.id),
+      call('campaigns:activity', campaign.id, 12),
+      call('campaigns:emblem', campaign.id),
+    ]);
+    const latest = snaps[0] ?? null;
+    setSnapshot(latest && latest.game === campaign.currentGame ? latest : null);
+    setTimeline(tl);
+    setActivity(act);
+    setEmblem(emb);
+  }, [campaign.id, campaign.currentGame, campaign.emblemPath]);
+
+  useEffect(() => {
+    load().catch((e) => toast('error', 'Could not load dashboard', e.message));
+  }, [load, campaign.updatedAt, toast]);
+
+  useEffect(
+    () =>
+      on('game:exited', (e) => {
+        if (e.campaignId !== campaign.id) return;
+        setRunning(null);
+        if (e.code !== 0 && e.code !== null && e.runtimeMs < 15_000) {
+          toast('error', `Launch command exited with code ${e.code}`, `Output is in ${e.logPath}`);
+        } else if (e.runtimeMs > 60_000) {
+          // Short clean exits are launchers handing off (e.g. steam -applaunch) — not the game closing.
+          toast('info', `${GAMES[e.game].shortName} closed`, 'Scan the latest save to update the command center.');
+        }
+      }),
+    [campaign.id, toast],
+  );
+
+  const scan = async (path?: string) => {
+    setScanning(true);
+    try {
+      const res = await call('saves:scan', campaign.id, path);
+      if (!res.ok) {
+        toast('error', 'Scan failed', res.error);
+        return;
+      }
+      const s = res.snapshot!.stats;
+      toast(
+        s.depth === 'metadata-only' ? 'info' : 'success',
+        `Scanned ${basename(res.snapshot!.savePath)}`,
+        [s.date && `In-game date ${s.date}`, `${Object.keys(s.kpis).length} stats`, res.identityUpdated && 'identity updated']
+          .filter(Boolean)
+          .join(' · '),
+      );
+      onChanged();
+      await load();
+    } catch (e) {
+      toast('error', 'Scan failed', (e as Error).message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const scanLatest = async () => {
+    try {
+      const p = await call('saves:latest', campaign.id);
+      if (!p) {
+        toast('info', 'No saves found', `No ${game.saveExtension} files in the configured save folder.`);
+        return;
+      }
+      await scan(p);
+    } catch (e) {
+      toast('error', 'Could not find latest save', (e as Error).message);
+    }
+  };
+
+  const chooseSave = async () => {
+    const paths = await call('paths:list');
+    const cfg = paths.find((p) => p.game === campaign.currentGame);
+    const p = await call('dialog:open', {
+      title: `Choose ${game.name} save`,
+      defaultPath: campaign.currentSavePath ?? cfg?.saveDir ?? undefined,
+      filters: [{ name: `${game.shortName} saves`, extensions: [game.saveExtension.slice(1)] }],
+    });
+    if (p) await scan(p);
+  };
+
+  const launch = async () => {
+    setLaunching(true);
+    try {
+      const r = await call('launch:game', campaign.id);
+      if (r.ok) {
+        setRunning(r.pid ?? null);
+        const warn = r.checks.filter((c) => c.severity === 'warning');
+        toast('success', `Launching ${game.name}`, warn.length ? warn.map((w) => w.detail ?? w.label).join(' · ') : r.command);
+        await load();
+      } else {
+        setLaunchFailure({ error: r.error ?? 'Launch failed', checks: r.checks, command: r.command });
+      }
+    } catch (e) {
+      toast('error', 'Launch failed', (e as Error).message);
+    } finally {
+      setLaunching(false);
+    }
+  };
+
+  const setStatus = async (status: Campaign['status']) => {
+    try {
+      await call('campaigns:update', campaign.id, { status });
+      onChanged();
+    } catch (e) {
+      toast('error', 'Could not update campaign', (e as Error).message);
+    }
+  };
+
+  const stats = snapshot?.stats ?? null;
+  const status = STATUS_LABEL[campaign.status];
+  const ready = campaign.status === 'ready_to_convert';
+
+  return (
+    <div className="space-y-5">
+      {/* ---------- hero ---------- */}
+      <section className="panel relative overflow-hidden px-8 py-7">
+        <div
+          className="pointer-events-none absolute inset-y-0 right-0 w-2/3 opacity-[0.12]"
+          style={{ background: `radial-gradient(600px 300px at 80% 30%, ${game.accent}, transparent 70%)` }}
+        />
+        <div className="relative flex items-start gap-7">
+          <div className="flex h-36 w-36 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-brass-700/60 bg-ink-950 shadow-glow">
+            {emblem ? (
+              <img src={emblem} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <span className="font-display text-5xl text-brass-500/70">
+                {(campaign.countryName || campaign.name).slice(0, 1).toUpperCase()}
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold uppercase tracking-[0.32em] text-brass-400">{eraLabel(campaign.currentGame)}</div>
+            <h1 className="glow-text mt-1 truncate font-display text-[64px] font-semibold leading-[1.05] tracking-wide text-slate-50">
+              {campaign.countryName || 'Unnamed Realm'}
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2.5 text-sm text-slate-400">
+              {campaign.countryTag && <span className="chip text-sm text-brass-200">{campaign.countryTag}</span>}
+              <span className={`chip ${status.cls}`}>{status.text}</span>
+              {stats?.date && (
+                <span className="chip">
+                  <span className="text-slate-500">Date</span> {stats.date}
+                </span>
+              )}
+              {stats?.playerName && <span className="chip">{stats.playerName}</span>}
+              <span className="text-slate-500">· {campaign.name}</span>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-col items-stretch gap-2.5">
+            <button className="btn-primary btn-lg min-w-[220px]" onClick={launch} disabled={launching || campaign.status === 'concluded'}>
+              <IconPlay size={18} /> {launching ? 'Launching…' : running ? 'Launch again' : 'Launch Game'}
+            </button>
+            {next ? (
+              <button
+                className={`${ready ? 'btn-primary pulse-ring' : 'btn-secondary'} btn-lg`}
+                onClick={() => setShowConvert(true)}
+                title={`Run the ${game.shortName} → ${GAMES[next].shortName} converter`}
+              >
+                <IconConvert size={18} /> Convert to {GAMES[next].shortName}
+              </button>
+            ) : (
+              <button
+                className="btn-secondary btn-lg"
+                disabled={campaign.status === 'concluded'}
+                onClick={() => setStatus('concluded')}
+              >
+                <IconFlag size={18} /> {campaign.status === 'concluded' ? 'Concluded' : 'Conclude campaign'}
+              </button>
+            )}
+            <button className="btn-ghost btn-lg" onClick={() => onNavigate('history')}>
+              <IconHistory size={18} /> View History
+            </button>
+          </div>
+        </div>
+        <div className="relative mt-7 border-t border-ink-700/70 pt-5">
+          <ChainProgress campaign={campaign} />
+        </div>
+      </section>
+
+      {/* ---------- stats ---------- */}
+      <StatGrid stats={stats} />
+
+      <div className="grid grid-cols-12 gap-5">
+        {/* ---------- save panel ---------- */}
+        <section className="panel col-span-7 p-5">
+          <div className="flex items-center justify-between">
+            <h3 className="panel-title">Current save</h3>
+            <div className="flex gap-1.5">
+              <button className="btn-ghost px-2.5 py-1.5 text-xs" onClick={chooseSave} disabled={scanning}>
+                <IconFile size={15} /> Choose…
+              </button>
+              <button className="btn-ghost px-2.5 py-1.5 text-xs" onClick={scanLatest} disabled={scanning}>
+                <IconScan size={15} /> Scan latest
+              </button>
+              <button
+                className="btn-ghost px-2.5 py-1.5 text-xs"
+                onClick={() => scan()}
+                disabled={scanning || !campaign.currentSavePath}
+              >
+                Rescan
+              </button>
+              {campaign.currentSavePath && (
+                <button
+                  className="btn-ghost px-2.5 py-1.5 text-xs"
+                  onClick={() => call('shell:reveal', campaign.currentSavePath!).catch((e) => toast('error', 'Reveal failed', e.message))}
+                >
+                  <IconReveal size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+          {campaign.currentSavePath ? (
+            <div className="mt-3">
+              <div className="selectable break-all font-mono text-[13px] text-slate-200">
+                {campaign.currentSavePath.startsWith(home) ? '~' + campaign.currentSavePath.slice(home.length) : campaign.currentSavePath}
+              </div>
+              {stats ? (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <span className="chip">{stats.format === 'binary' ? 'Binary / ironman' : stats.format === 'text' ? 'Plaintext' : 'Unknown format'}</span>
+                  {stats.compressed && <span className="chip">Compressed</span>}
+                  <span className={`chip ${stats.depth === 'full' ? 'text-emerald-300' : stats.depth === 'partial' ? 'text-amber-300' : 'text-slate-400'}`}>
+                    {stats.depth === 'full' ? 'Full stats' : stats.depth === 'partial' ? 'Partial stats' : 'Metadata only'}
+                  </span>
+                  <span className="chip">{formatBytes(stats.fileSize)}</span>
+                  {stats.gameVersion && <span className="chip">v{stats.gameVersion}</span>}
+                  <span className="chip">Parsed in {stats.parseMs} ms</span>
+                  <span className="chip">Scanned {timeAgo(snapshot!.timestamp)}</span>
+                </div>
+              ) : (
+                <div className="mt-3 text-sm text-slate-500">Not scanned yet — hit Rescan to read stats.</div>
+              )}
+              {stats?.warnings.length ? (
+                <ul className="mt-3 space-y-1">
+                  {stats.warnings.map((w, i) => (
+                    <li key={i} className="flex gap-2 text-xs text-amber-300/90">
+                      <IconWarn size={14} className="mt-px shrink-0" /> {w}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : (
+            <div className="mt-4 rounded-lg border border-dashed border-ink-600 p-5 text-center text-sm text-slate-400">
+              {campaign.status === 'awaiting_save'
+                ? `Start ${game.name} with the converted mod, make a save, then use “Scan latest”.`
+                : 'No save linked yet. Choose a save file or scan the newest one from your save folder.'}
+            </div>
+          )}
+          {stats && stats.extra.length > 0 && (
+            <div className="mt-4 grid grid-cols-3 gap-x-6 gap-y-1.5 border-t border-ink-700/70 pt-4">
+              {stats.extra.map((e) => (
+                <div key={e.label} className="flex justify-between text-sm">
+                  <span className="text-slate-500">{e.label}</span>
+                  <span className="font-mono text-slate-200">{e.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-4 flex items-center justify-between border-t border-ink-700/70 pt-4">
+            <div className="text-xs text-slate-500">
+              {ready
+                ? 'Marked finished — run the converter when you are ready.'
+                : next
+                  ? `When your ${game.shortName} campaign is over, mark it finished to stage the conversion.`
+                  : 'Final game of the chain.'}
+            </div>
+            {next && campaign.status !== 'concluded' && (
+              <button className="btn-secondary py-1.5 text-xs" onClick={() => setStatus(ready ? 'active' : 'ready_to_convert')}>
+                <IconFlag size={14} /> {ready ? 'Resume playing' : `Mark ${game.shortName} finished`}
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* ---------- timeline + activity ---------- */}
+        <section className="col-span-5 space-y-5">
+          <div className="panel p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="panel-title">Timeline</h3>
+              <button className="text-xs text-brass-400 hover:text-brass-300" onClick={() => onNavigate('history')}>
+                Full history →
+              </button>
+            </div>
+            <Timeline entries={timeline} compact />
+          </div>
+          <div className="panel p-5">
+            <h3 className="panel-title mb-3">Recent activity</h3>
+            {activity.length === 0 ? (
+              <div className="text-sm text-slate-500">Nothing yet.</div>
+            ) : (
+              <ul className="space-y-2">
+                {activity.map((a) => (
+                  <li key={a.id} className="flex items-start gap-2.5 text-sm">
+                    <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${ACTIVITY_DOT[a.kind]}`} />
+                    <span className="min-w-0 flex-1 truncate text-slate-300" title={a.message}>
+                      {a.message}
+                    </span>
+                    <span className="shrink-0 text-xs text-slate-600">{timeAgo(a.timestamp)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {showConvert && (
+        <ConvertModal
+          campaign={campaign}
+          onClose={() => {
+            setShowConvert(false);
+            onChanged();
+          }}
+          onConverted={onChanged}
+          onOpenSettings={() => {
+            setShowConvert(false);
+            onNavigate('settings');
+          }}
+        />
+      )}
+      {launchFailure && (
+        <Modal
+          title="Could not launch"
+          subtitle={game.name}
+          onClose={() => setLaunchFailure(null)}
+          footer={
+            <>
+              <button className="btn-secondary" onClick={() => setLaunchFailure(null)}>
+                Close
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  setLaunchFailure(null);
+                  onNavigate('settings');
+                }}
+              >
+                Open settings
+              </button>
+            </>
+          }
+        >
+          <div className="mb-4 rounded-lg border border-red-900 bg-red-950/40 p-3 text-sm text-red-200">{launchFailure.error}</div>
+          <Checks checks={launchFailure.checks} />
+        </Modal>
+      )}
+    </div>
+  );
+}

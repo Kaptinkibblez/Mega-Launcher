@@ -1,0 +1,576 @@
+import BetterSqlite3 from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import { GAME_IDS, isGameId, type GameId } from '../shared/games';
+import type {
+  ActivityEntry,
+  ActivityKind,
+  Campaign,
+  CampaignInput,
+  CampaignPatch,
+  CampaignStatus,
+  ConversionRun,
+  GamePathConfig,
+  ModsByGame,
+  SaveSnapshot,
+  SaveStats,
+  TimelineEntry,
+} from '../shared/types';
+import { UserError } from './errors';
+
+/**
+ * Schema migrations, applied in order and tracked with PRAGMA user_version.
+ * Never edit a released migration — append a new one.
+ */
+const MIGRATIONS: string[] = [
+  // v1 — core model
+  `
+  CREATE TABLE campaigns (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT NOT NULL,
+    starting_game     TEXT NOT NULL,
+    current_game      TEXT NOT NULL,
+    country_name      TEXT NOT NULL DEFAULT '',
+    country_tag       TEXT NOT NULL DEFAULT '',
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    emblem_path       TEXT,
+    mods_json         TEXT NOT NULL DEFAULT '{}',
+    current_save_path TEXT,
+    status            TEXT NOT NULL DEFAULT 'active',
+    notes             TEXT NOT NULL DEFAULT '',
+    sync_identity     INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE save_snapshots (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    game        TEXT NOT NULL,
+    save_path   TEXT NOT NULL,
+    stats_json  TEXT NOT NULL,
+    timestamp   TEXT NOT NULL
+  );
+  CREATE INDEX idx_snapshots_campaign ON save_snapshots(campaign_id, timestamp DESC);
+
+  CREATE TABLE game_paths (
+    game                 TEXT PRIMARY KEY,
+    install_path         TEXT NOT NULL DEFAULT '',
+    save_dir             TEXT NOT NULL DEFAULT '',
+    user_dir             TEXT NOT NULL DEFAULT '',
+    launch_command       TEXT NOT NULL DEFAULT '',
+    write_mod_load       INTEGER NOT NULL DEFAULT 0,
+    touch_save_on_launch INTEGER NOT NULL DEFAULT 0,
+    converter_path       TEXT NOT NULL DEFAULT '',
+    converter_args       TEXT NOT NULL DEFAULT '',
+    converter_workdir    TEXT NOT NULL DEFAULT '',
+    converter_output     TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE timeline (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id      INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    game             TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'active',
+    started_at       TEXT NOT NULL,
+    ended_at         TEXT,
+    country_name     TEXT NOT NULL DEFAULT '',
+    country_tag      TEXT NOT NULL DEFAULT '',
+    final_save_path  TEXT,
+    final_stats_json TEXT
+  );
+  CREATE INDEX idx_timeline_campaign ON timeline(campaign_id, id);
+
+  CREATE TABLE conversion_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    from_game   TEXT NOT NULL,
+    to_game     TEXT NOT NULL,
+    command     TEXT NOT NULL,
+    cwd         TEXT NOT NULL DEFAULT '',
+    exit_code   INTEGER,
+    success     INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    log         TEXT NOT NULL DEFAULT '',
+    output_path TEXT,
+    started_at  TEXT NOT NULL,
+    finished_at TEXT
+  );
+  CREATE INDEX idx_conversions_campaign ON conversion_runs(campaign_id, id DESC);
+
+  CREATE TABLE activity (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    timestamp   TEXT NOT NULL
+  );
+  CREATE INDEX idx_activity_campaign ON activity(campaign_id, id DESC);
+  `,
+];
+
+const CAMPAIGN_STATUSES: CampaignStatus[] = ['active', 'ready_to_convert', 'awaiting_save', 'concluded'];
+
+const now = () => new Date().toISOString();
+
+function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function sanitizeMods(mods: unknown): ModsByGame {
+  const out: ModsByGame = {};
+  if (!mods || typeof mods !== 'object') return out;
+  for (const [k, v] of Object.entries(mods as Record<string, unknown>)) {
+    if (!isGameId(k) || !Array.isArray(v)) continue;
+    out[k] = v.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map((m) => m.trim());
+  }
+  return out;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Row = Record<string, any>;
+
+function rowToCampaign(r: Row): Campaign {
+  return {
+    id: r.id,
+    name: r.name,
+    startingGame: r.starting_game,
+    currentGame: r.current_game,
+    countryName: r.country_name,
+    countryTag: r.country_tag,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    emblemPath: r.emblem_path ?? null,
+    mods: sanitizeMods(parseJson(r.mods_json, {})),
+    currentSavePath: r.current_save_path ?? null,
+    status: CAMPAIGN_STATUSES.includes(r.status) ? r.status : 'active',
+    notes: r.notes ?? '',
+    syncIdentity: !!r.sync_identity,
+  };
+}
+
+function rowToPaths(r: Row): GamePathConfig {
+  return {
+    game: r.game,
+    installPath: r.install_path,
+    saveDir: r.save_dir,
+    userDir: r.user_dir,
+    launchCommand: r.launch_command,
+    writeModLoad: !!r.write_mod_load,
+    touchSaveOnLaunch: !!r.touch_save_on_launch,
+    converterPath: r.converter_path,
+    converterArgs: r.converter_args,
+    converterWorkdir: r.converter_workdir,
+    converterOutput: r.converter_output,
+  };
+}
+
+function rowToSnapshot(r: Row): SaveSnapshot {
+  return {
+    id: r.id,
+    campaignId: r.campaign_id,
+    game: r.game,
+    savePath: r.save_path,
+    stats: parseJson<SaveStats>(r.stats_json, {
+      game: r.game,
+      format: 'unknown',
+      compressed: false,
+      depth: 'metadata-only',
+      kpis: {},
+      extra: [],
+      warnings: ['Snapshot data was unreadable'],
+      fileSize: 0,
+      fileModified: r.timestamp,
+      parseMs: 0,
+    }),
+    timestamp: r.timestamp,
+  };
+}
+
+function rowToTimeline(r: Row): TimelineEntry {
+  return {
+    id: r.id,
+    campaignId: r.campaign_id,
+    game: r.game,
+    status: r.status === 'completed' ? 'completed' : 'active',
+    startedAt: r.started_at,
+    endedAt: r.ended_at ?? null,
+    countryName: r.country_name,
+    countryTag: r.country_tag,
+    finalSavePath: r.final_save_path ?? null,
+    finalStats: parseJson<SaveStats | null>(r.final_stats_json, null),
+  };
+}
+
+function rowToRun(r: Row): ConversionRun {
+  return {
+    id: r.id,
+    campaignId: r.campaign_id,
+    fromGame: r.from_game,
+    toGame: r.to_game,
+    command: r.command,
+    cwd: r.cwd,
+    exitCode: r.exit_code ?? null,
+    success: !!r.success,
+    error: r.error ?? null,
+    log: r.log ?? '',
+    outputPath: r.output_path ?? null,
+    startedAt: r.started_at,
+    finishedAt: r.finished_at ?? null,
+  };
+}
+
+export class MegaDb {
+  readonly db: BetterSqlite3.Database;
+
+  constructor(readonly file: string) {
+    if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+    this.db = new BetterSqlite3(file);
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('foreign_keys = ON');
+    this.db.pragma('busy_timeout = 3000');
+    this.migrate();
+    this.ensureGameRows();
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  get schemaVersion(): number {
+    return this.db.pragma('user_version', { simple: true }) as number;
+  }
+
+  private migrate() {
+    const current = this.schemaVersion;
+    for (let v = current; v < MIGRATIONS.length; v++) {
+      const tx = this.db.transaction(() => {
+        this.db.exec(MIGRATIONS[v]);
+        this.db.pragma(`user_version = ${v + 1}`);
+      });
+      tx();
+    }
+  }
+
+  private ensureGameRows() {
+    const ins = this.db.prepare('INSERT OR IGNORE INTO game_paths (game) VALUES (?)');
+    for (const g of GAME_IDS) ins.run(g);
+  }
+
+  // ---------------- campaigns ----------------
+
+  listCampaigns(): Campaign[] {
+    return this.db
+      .prepare('SELECT * FROM campaigns ORDER BY updated_at DESC')
+      .all()
+      .map((r) => rowToCampaign(r as Row));
+  }
+
+  getCampaign(id: number): Campaign | null {
+    const r = this.db.prepare('SELECT * FROM campaigns WHERE id = ?').get(id) as Row | undefined;
+    return r ? rowToCampaign(r) : null;
+  }
+
+  requireCampaign(id: number): Campaign {
+    const c = this.getCampaign(id);
+    if (!c) throw new UserError(`Campaign #${id} no longer exists.`);
+    return c;
+  }
+
+  createCampaign(input: CampaignInput): Campaign {
+    const name = input.name?.trim();
+    if (!name) throw new UserError('Campaign name is required.');
+    if (!isGameId(input.startingGame)) throw new UserError('Pick a valid starting game.');
+    const ts = now();
+    const create = this.db.transaction(() => {
+      const info = this.db
+        .prepare(
+          `INSERT INTO campaigns
+           (name, starting_game, current_game, country_name, country_tag, created_at, updated_at,
+            emblem_path, mods_json, current_save_path, status, notes)
+           VALUES (@name, @game, @game, @countryName, @countryTag, @ts, @ts, @emblem, @mods, @save, 'active', @notes)`,
+        )
+        .run({
+          name,
+          game: input.startingGame,
+          countryName: input.countryName?.trim() ?? '',
+          countryTag: (input.countryTag ?? '').trim().toUpperCase(),
+          ts,
+          emblem: input.emblemPath || null,
+          mods: JSON.stringify(sanitizeMods(input.mods ?? {})),
+          save: input.currentSavePath || null,
+          notes: input.notes ?? '',
+        });
+      const id = Number(info.lastInsertRowid);
+      this.db
+        .prepare(
+          `INSERT INTO timeline (campaign_id, game, status, started_at, country_name, country_tag)
+           VALUES (?, ?, 'active', ?, ?, ?)`,
+        )
+        .run(id, input.startingGame, ts, input.countryName?.trim() ?? '', (input.countryTag ?? '').trim().toUpperCase());
+      this.addActivity(id, 'create', `Mega-campaign founded in ${input.startingGame.toUpperCase()}`);
+      return id;
+    });
+    return this.requireCampaign(create());
+  }
+
+  updateCampaign(id: number, patch: CampaignPatch): Campaign {
+    const existing = this.requireCampaign(id);
+    const next: Campaign = { ...existing };
+    if (patch.name !== undefined) {
+      if (!patch.name.trim()) throw new UserError('Campaign name cannot be empty.');
+      next.name = patch.name.trim();
+    }
+    if (patch.countryName !== undefined) next.countryName = patch.countryName.trim();
+    if (patch.countryTag !== undefined) next.countryTag = patch.countryTag.trim().toUpperCase();
+    if (patch.emblemPath !== undefined) next.emblemPath = patch.emblemPath || null;
+    if (patch.mods !== undefined) next.mods = sanitizeMods(patch.mods);
+    if (patch.currentSavePath !== undefined) next.currentSavePath = patch.currentSavePath || null;
+    if (patch.notes !== undefined) next.notes = patch.notes;
+    if (patch.syncIdentity !== undefined) next.syncIdentity = !!patch.syncIdentity;
+    if (patch.status !== undefined) {
+      if (!CAMPAIGN_STATUSES.includes(patch.status)) throw new UserError(`Unknown status ${patch.status}`);
+      next.status = patch.status;
+    }
+    if (patch.currentGame !== undefined) {
+      if (!isGameId(patch.currentGame)) throw new UserError('Invalid game');
+      next.currentGame = patch.currentGame;
+    }
+    this.db
+      .prepare(
+        `UPDATE campaigns SET name=@name, country_name=@countryName, country_tag=@countryTag,
+           emblem_path=@emblemPath, mods_json=@mods, current_save_path=@save, notes=@notes,
+           sync_identity=@sync, status=@status, current_game=@game, updated_at=@ts
+         WHERE id=@id`,
+      )
+      .run({
+        id,
+        name: next.name,
+        countryName: next.countryName,
+        countryTag: next.countryTag,
+        emblemPath: next.emblemPath,
+        mods: JSON.stringify(next.mods),
+        save: next.currentSavePath,
+        notes: next.notes,
+        sync: next.syncIdentity ? 1 : 0,
+        status: next.status,
+        game: next.currentGame,
+        ts: now(),
+      });
+    // keep the active timeline entry's identity in sync
+    if (patch.countryName !== undefined || patch.countryTag !== undefined) {
+      this.db
+        .prepare(`UPDATE timeline SET country_name=?, country_tag=? WHERE campaign_id=? AND status='active'`)
+        .run(next.countryName, next.countryTag, id);
+    }
+    return this.requireCampaign(id);
+  }
+
+  deleteCampaign(id: number) {
+    this.db.prepare('DELETE FROM campaigns WHERE id = ?').run(id);
+  }
+
+  /**
+   * Atomically hand the campaign over to the next game after a successful conversion:
+   * closes the active timeline entry, opens a new one, and updates the campaign row.
+   */
+  advanceCampaign(
+    id: number,
+    args: {
+      toGame: GameId;
+      finalSavePath: string | null;
+      finalStats: SaveStats | null;
+      newSavePath: string | null;
+      newCountryName?: string;
+      newCountryTag?: string;
+      addMods?: string[];
+    },
+  ): Campaign {
+    const c = this.requireCampaign(id);
+    const ts = now();
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE timeline SET status='completed', ended_at=?, final_save_path=?, final_stats_json=?
+           WHERE campaign_id=? AND status='active'`,
+        )
+        .run(ts, args.finalSavePath, args.finalStats ? JSON.stringify(args.finalStats) : null, id);
+      const countryName = args.newCountryName?.trim() || c.countryName;
+      const countryTag = (args.newCountryTag?.trim() || c.countryTag).toUpperCase();
+      this.db
+        .prepare(
+          `INSERT INTO timeline (campaign_id, game, status, started_at, country_name, country_tag)
+           VALUES (?, ?, 'active', ?, ?, ?)`,
+        )
+        .run(id, args.toGame, ts, countryName, countryTag);
+      const mods = { ...c.mods };
+      if (args.addMods?.length) {
+        const list = mods[args.toGame] ?? [];
+        for (const m of args.addMods) if (!list.includes(m)) list.push(m);
+        mods[args.toGame] = list;
+      }
+      this.db
+        .prepare(
+          `UPDATE campaigns SET current_game=?, current_save_path=?, status=?, country_name=?, country_tag=?,
+             mods_json=?, updated_at=? WHERE id=?`,
+        )
+        .run(
+          args.toGame,
+          args.newSavePath,
+          args.newSavePath ? 'active' : 'awaiting_save',
+          countryName,
+          countryTag,
+          JSON.stringify(mods),
+          ts,
+          id,
+        );
+    });
+    tx();
+    return this.requireCampaign(id);
+  }
+
+  // ---------------- game paths ----------------
+
+  listGamePaths(): GamePathConfig[] {
+    const rows = this.db.prepare('SELECT * FROM game_paths').all() as Row[];
+    const byGame = new Map(rows.map((r) => [r.game, rowToPaths(r)]));
+    return GAME_IDS.map((g) => byGame.get(g)!).filter(Boolean);
+  }
+
+  getGamePaths(game: GameId): GamePathConfig {
+    const r = this.db.prepare('SELECT * FROM game_paths WHERE game = ?').get(game) as Row;
+    return rowToPaths(r);
+  }
+
+  saveGamePaths(cfg: GamePathConfig): GamePathConfig {
+    if (!isGameId(cfg.game)) throw new UserError('Invalid game');
+    const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    this.db
+      .prepare(
+        `INSERT INTO game_paths (game, install_path, save_dir, user_dir, launch_command, write_mod_load,
+           touch_save_on_launch, converter_path, converter_args, converter_workdir, converter_output)
+         VALUES (@game, @install, @saveDir, @userDir, @launch, @wml, @touch, @conv, @convArgs, @convCwd, @convOut)
+         ON CONFLICT(game) DO UPDATE SET install_path=excluded.install_path, save_dir=excluded.save_dir,
+           user_dir=excluded.user_dir, launch_command=excluded.launch_command,
+           write_mod_load=excluded.write_mod_load, touch_save_on_launch=excluded.touch_save_on_launch,
+           converter_path=excluded.converter_path, converter_args=excluded.converter_args,
+           converter_workdir=excluded.converter_workdir, converter_output=excluded.converter_output`,
+      )
+      .run({
+        game: cfg.game,
+        install: s(cfg.installPath),
+        saveDir: s(cfg.saveDir),
+        userDir: s(cfg.userDir),
+        launch: s(cfg.launchCommand),
+        wml: cfg.writeModLoad ? 1 : 0,
+        touch: cfg.touchSaveOnLaunch ? 1 : 0,
+        conv: s(cfg.converterPath),
+        convArgs: typeof cfg.converterArgs === 'string' ? cfg.converterArgs.trim() : '',
+        convCwd: s(cfg.converterWorkdir),
+        convOut: s(cfg.converterOutput),
+      });
+    return this.getGamePaths(cfg.game);
+  }
+
+  // ---------------- snapshots ----------------
+
+  addSnapshot(campaignId: number, game: GameId, savePath: string, stats: SaveStats): SaveSnapshot {
+    const info = this.db
+      .prepare('INSERT INTO save_snapshots (campaign_id, game, save_path, stats_json, timestamp) VALUES (?, ?, ?, ?, ?)')
+      .run(campaignId, game, savePath, JSON.stringify(stats), now());
+    const r = this.db.prepare('SELECT * FROM save_snapshots WHERE id = ?').get(info.lastInsertRowid) as Row;
+    return rowToSnapshot(r);
+  }
+
+  listSnapshots(campaignId: number, limit = 50): SaveSnapshot[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM save_snapshots WHERE campaign_id = ? ORDER BY id DESC LIMIT ?')
+        .all(campaignId, limit) as Row[]
+    ).map(rowToSnapshot);
+  }
+
+  latestSnapshot(campaignId: number, game?: GameId): SaveSnapshot | null {
+    const r = (
+      game
+        ? this.db
+            .prepare('SELECT * FROM save_snapshots WHERE campaign_id = ? AND game = ? ORDER BY id DESC LIMIT 1')
+            .get(campaignId, game)
+        : this.db.prepare('SELECT * FROM save_snapshots WHERE campaign_id = ? ORDER BY id DESC LIMIT 1').get(campaignId)
+    ) as Row | undefined;
+    return r ? rowToSnapshot(r) : null;
+  }
+
+  // ---------------- timeline ----------------
+
+  listTimeline(campaignId: number): TimelineEntry[] {
+    return (this.db.prepare('SELECT * FROM timeline WHERE campaign_id = ? ORDER BY id').all(campaignId) as Row[]).map(
+      rowToTimeline,
+    );
+  }
+
+  // ---------------- conversions ----------------
+
+  startConversionRun(campaignId: number, fromGame: GameId, toGame: GameId, command: string, cwd: string): number {
+    const info = this.db
+      .prepare(
+        `INSERT INTO conversion_runs (campaign_id, from_game, to_game, command, cwd, started_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(campaignId, fromGame, toGame, command, cwd, now());
+    return Number(info.lastInsertRowid);
+  }
+
+  finishConversionRun(
+    runId: number,
+    r: { exitCode: number | null; success: boolean; error: string | null; log: string; outputPath: string | null },
+  ) {
+    this.db
+      .prepare(
+        `UPDATE conversion_runs SET exit_code=?, success=?, error=?, log=?, output_path=?, finished_at=? WHERE id=?`,
+      )
+      .run(r.exitCode, r.success ? 1 : 0, r.error, r.log, r.outputPath, now(), runId);
+  }
+
+  listConversionRuns(campaignId: number): ConversionRun[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM conversion_runs WHERE campaign_id = ? ORDER BY id DESC LIMIT 50')
+        .all(campaignId) as Row[]
+    ).map(rowToRun);
+  }
+
+  /** Runs left "in progress" by a crash are marked failed at startup. */
+  failInterruptedRuns() {
+    this.db
+      .prepare(
+        `UPDATE conversion_runs SET finished_at=?, error='Interrupted (launcher closed during conversion)'
+         WHERE finished_at IS NULL`,
+      )
+      .run(now());
+  }
+
+  // ---------------- activity ----------------
+
+  addActivity(campaignId: number, kind: ActivityKind, message: string) {
+    this.db
+      .prepare('INSERT INTO activity (campaign_id, kind, message, timestamp) VALUES (?, ?, ?, ?)')
+      .run(campaignId, kind, message, now());
+  }
+
+  listActivity(campaignId: number, limit = 30): ActivityEntry[] {
+    return (
+      this.db.prepare('SELECT * FROM activity WHERE campaign_id = ? ORDER BY id DESC LIMIT ?').all(campaignId, limit) as Row[]
+    ).map((r) => ({
+      id: r.id,
+      campaignId: r.campaign_id,
+      kind: r.kind,
+      message: r.message,
+      timestamp: r.timestamp,
+    }));
+  }
+}

@@ -1,0 +1,77 @@
+import type { GameId } from './games';
+import type {
+  ActivityEntry,
+  Campaign,
+  CampaignInput,
+  CampaignPatch,
+  CheckItem,
+  ConversionPreflight,
+  ConversionRun,
+  ConversionStartOptions,
+  ConverterFinishedEvent,
+  ConverterOutputEvent,
+  DetectedDefaults,
+  FileDialogOptions,
+  GamePathConfig,
+  LaunchResult,
+  SaveSnapshot,
+  ScanResult,
+  SystemInfo,
+  TimelineEntry,
+} from './types';
+
+/**
+ * Every request/response channel between renderer and main.
+ * Key = channel name, value = [args tuple, return type].
+ */
+export interface IpcContract {
+  'campaigns:list': [[], Campaign[]];
+  'campaigns:get': [[id: number], Campaign | null];
+  'campaigns:create': [[input: CampaignInput], Campaign];
+  'campaigns:update': [[id: number, patch: CampaignPatch], Campaign];
+  'campaigns:delete': [[id: number], void];
+  'campaigns:emblem': [[id: number], string | null];
+  'campaigns:timeline': [[id: number], TimelineEntry[]];
+  'campaigns:activity': [[id: number, limit?: number], ActivityEntry[]];
+
+  'paths:list': [[], GamePathConfig[]];
+  'paths:save': [[config: GamePathConfig], GamePathConfig];
+  'paths:detect': [[], DetectedDefaults];
+  'paths:validate': [[game: GameId], CheckItem[]];
+
+  'launch:game': [[campaignId: number], LaunchResult];
+  'launch:preview': [[campaignId: number], { command: string | null; checks: CheckItem[] }];
+
+  'convert:preflight': [[campaignId: number], ConversionPreflight];
+  'convert:start': [[campaignId: number, opts: ConversionStartOptions], { runId: number }];
+  'convert:cancel': [[runId: number], boolean];
+  'convert:runs': [[campaignId: number], ConversionRun[]];
+
+  'saves:scan': [[campaignId: number, savePath?: string], ScanResult];
+  'saves:latest': [[campaignId: number], string | null];
+  'saves:snapshots': [[campaignId: number, limit?: number], SaveSnapshot[]];
+
+  'dialog:open': [[opts: FileDialogOptions], string | null];
+  'shell:reveal': [[path: string], void];
+  'system:info': [[], SystemInfo];
+}
+
+export type IpcChannel = keyof IpcContract;
+export type IpcArgs<C extends IpcChannel> = IpcContract[C][0];
+export type IpcResult<C extends IpcChannel> = IpcContract[C][1];
+
+/** Push events main → renderer. */
+export interface IpcEvents {
+  'convert:output': ConverterOutputEvent;
+  'convert:finished': ConverterFinishedEvent;
+  'game:exited': { campaignId: number; game: GameId; code: number | null; signal: string | null; runtimeMs: number; logPath: string };
+}
+export type IpcEventName = keyof IpcEvents;
+
+export interface MegaApi {
+  invoke<C extends IpcChannel>(channel: C, ...args: IpcArgs<C>): Promise<IpcResult<C>>;
+  on<E extends IpcEventName>(event: E, cb: (payload: IpcEvents[E]) => void): () => void;
+}
+
+/** Errors thrown in main are serialized with this prefix so the renderer can show a clean message. */
+export const USER_ERROR_PREFIX = 'MEGA_USER_ERROR::';
