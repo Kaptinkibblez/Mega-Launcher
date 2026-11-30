@@ -1,0 +1,66 @@
+# Maintainer: Your Name <you at example dot com>
+# Builds a tagged Mega Launcher release (vX.Y.Z) from GitHub.
+
+pkgname=mega-launcher
+_pkg=mega-launcher
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Local launcher and command center for Paradox mega-campaigns (CK3 → EU4 → Vic3 → HOI4)'
+arch=('x86_64')
+url='https://github.com/Kaptinkibblez/Mega-Launcher'
+# Project license to be decided upstream; bundled fonts are OFL-1.1, Electron is MIT.
+license=('LicenseRef-custom' 'OFL-1.1' 'MIT')
+depends=('gtk3' 'nss' 'alsa-lib' 'libxss' 'libxtst' 'libdrm' 'mesa' 'at-spi2-core' 'libnotify' 'xdg-utils')
+makedepends=('nodejs>=22' 'npm' 'python')
+optdepends=(
+  'steam: launch games through Steam / Proton'
+  'wine: run the community converters (they publish Windows builds)'
+  '7zip: import converters packed as .7z'
+)
+conflicts=("$_pkg-git")
+# Electron ships prebuilt, already-stripped binaries.
+options=('!strip' '!debug')
+source=("$_pkg-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        'mega-launcher.sh'
+        'mega-launcher.desktop')
+sha256sums=('SKIP'
+            'a5d56b67c3657065ae58c054189cf074790508c697883ce4f57514e730d8e460'
+            '1d3417798c1d05b5ba2be6442731b12b570932e5c313216d151f576db6f08030')
+
+build() {
+  cd "Mega-Launcher-$pkgver"
+  # keep every download cache inside $srcdir so builds are clean and repeatable
+  export npm_config_cache="$srcdir/npm-cache"
+  export ELECTRON_CACHE="$srcdir/electron-cache"
+  export electron_config_cache="$srcdir/electron-cache"
+  export ELECTRON_BUILDER_CACHE="$srcdir/electron-builder-cache"
+  npm ci --no-audit --no-fund
+  npm run build
+  npx electron-builder --linux dir --publish never
+}
+
+check() {
+  cd "Mega-Launcher-$pkgver"
+  npm test
+}
+
+package() {
+  cd "Mega-Launcher-$pkgver"
+  install -d "$pkgdir/opt/$_pkg"
+  cp -a release/linux-unpacked/. "$pkgdir/opt/$_pkg/"
+
+  install -Dm755 "$srcdir/mega-launcher.sh" "$pkgdir/usr/bin/$_pkg"
+  install -Dm644 "$srcdir/mega-launcher.desktop" "$pkgdir/usr/share/applications/$_pkg.desktop"
+  install -Dm644 build/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/$_pkg.png"
+  install -Dm644 build/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$_pkg.svg"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$_pkg/README.md"
+
+  # licenses: Electron/Chromium (shipped by electron-builder) and the bundled fonts
+  install -d "$pkgdir/usr/share/licenses/$pkgname/fonts"
+  for f in "$pkgdir/opt/$_pkg"/LICENSE*; do
+    [ -e "$f" ] && ln -s "/opt/$_pkg/${f##*/}" "$pkgdir/usr/share/licenses/$pkgname/${f##*/}"
+  done
+  for d in node_modules/@fontsource/*/; do
+    install -Dm644 "$d/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/fonts/$(basename "$d").txt"
+  done
+}

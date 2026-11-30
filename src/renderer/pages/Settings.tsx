@@ -178,6 +178,8 @@ export function Settings({ initialGame }: { initialGame?: GameId }) {
                 ['Logs', info.logsDir],
                 ['Backups', info.backupsDir],
                 ['User data', info.userDataDir],
+                ['Installed as', { 'arch-package': 'Arch package (/opt/mega-launcher)', appimage: 'AppImage', packaged: 'Packaged build', development: 'Development (npm run dev)' }[info.installKind]],
+                ['Executable', info.executable],
                 ['Platform', `${info.platform} / ${info.arch}`],
                 ['App version', info.appVersion],
                 ['Electron', info.electronVersion],

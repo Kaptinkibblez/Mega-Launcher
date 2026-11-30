@@ -9,6 +9,9 @@ files:
   - package.json
   - build/icon.png
   - "!**/*.map"
+  # better-sqlite3 needs only lib/ and the compiled build/Release/*.node at runtime
+  - "!**/node_modules/better-sqlite3/{deps,src,docs,benchmark}/**"
+  - "!**/node_modules/better-sqlite3/build/{deps,test_extension,Release/obj,Release/.deps,Release/test_extension.node}/**"
 extraResources:
   # converters bundled with the launcher (see converters/README.md)
   - from: converters
@@ -16,6 +19,19 @@ extraResources:
     filter:
       - "**/*"
       - "!README.md"
+# Chromium UI-string packs to ship (the app UI itself is English); saves ~40 MB.
+electronLanguages:
+  - en-US
+  - en-GB
+  - de
+  - fr
+  - es
+  - it
+  - pl
+  - pt-BR
+  - ru
+  - sv
+  - zh-CN
 asarUnpack:
   - "**/node_modules/better-sqlite3/**"
 artifactName: ${name}-${version}-${arch}.${ext}

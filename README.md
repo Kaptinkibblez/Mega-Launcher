@@ -30,7 +30,58 @@ Stack: Electron 42 · React 18 · TypeScript · Tailwind 3 · better-sqlite3 · 
 
 ---
 
-## Arch Linux setup
+## Install on Arch Linux
+
+Mega Launcher ships as an Arch package: an AUR-style `PKGBUILD` in [`packaging/aur`](packaging/aur).
+
+**With an AUR helper** (once the package is published, see *Publishing to the AUR* below):
+
+```bash
+yay -S mega-launcher-git      # latest source
+# or, after a tagged release:
+yay -S mega-launcher
+```
+
+**Straight from this repository** (works today, no AUR account needed):
+
+```bash
+git clone https://github.com/Kaptinkibblez/Mega-Launcher.git
+cd Mega-Launcher/packaging/aur/mega-launcher-git
+makepkg -si                    # or: yay -Bi .
+```
+
+The package builds the app, installs it to `/opt/mega-launcher`, and adds:
+- `/usr/bin/mega-launcher`;
+- a desktop entry, so it appears in your app menu;
+- icons;
+- licenses for Electron, Chromium and the bundled fonts.
+
+Run `mega-launcher --version` to check the install. Wine and Steam are optional dependencies: `pacman -S --asdeps wine` if you
+use the community converters.
+
+**Electron flags** go in `~/.config/mega-launcher-flags.conf`, one per line, like other Electron apps on Arch:
+
+```text
+# force native Wayland
+--ozone-platform-hint=auto
+# only on kernels without unprivileged user namespaces (e.g. linux-hardened):
+# --no-sandbox
+```
+
+### Publishing to the AUR
+
+Publishing needs an AUR account with your SSH key (aur.archlinux.org → *My Account*). Then, on Arch:
+
+```bash
+packaging/aur/publish.sh mega-launcher-git   # creates/updates the AUR package from the current commit
+```
+
+For stable releases, tag `vX.Y.Z` on GitHub (matching `version` in `package.json`), set `pkgver` in
+`packaging/aur/mega-launcher/PKGBUILD`, and run `packaging/aur/publish.sh mega-launcher`. The script pins the tarball
+checksum (`updpkgsums`), regenerates `.SRCINFO` with `makepkg`, and pushes. Set the maintainer line and the project license
+in the PKGBUILDs before the first publish (`license=('LicenseRef-custom' …)` is a placeholder until a license is chosen).
+
+## Build from source on Arch
 
 ```bash
 # runtime + build tools

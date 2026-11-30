@@ -111,8 +111,43 @@ function createWindow() {
   });
 }
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
+/** Command-line conveniences that print and exit without opening a window. */
+function handleCli(): boolean {
+  const args = process.argv.slice(app.isPackaged ? 1 : 2);
+  if (args.includes('--version') || args.includes('-v')) {
+    process.stdout.write(`Mega Launcher ${app.getVersion()} (Electron ${process.versions.electron})\n`);
+    return true;
+  }
+  if (args.includes('--help') || args.includes('-h')) {
+    process.stdout.write(
+      [
+        'Mega Launcher — Paradox mega-campaign command center',
+        '',
+        'Usage: mega-launcher [options]',
+        '  -v, --version   print the version and exit',
+        '  -h, --help      show this help and exit',
+        '',
+        'Environment:',
+        '  MEGA_LAUNCHER_DB       use a different database file',
+        '  MEGA_CONVERTER_STORE   use a different converter store folder',
+        '  MEGA_ARCHIVE_DIR       use a different save archive folder',
+        '',
+        'Extra Electron/Chromium flags (Arch package): ~/.config/mega-launcher-flags.conf, one per line.',
+        '',
+      ].join('\n'),
+    );
+    return true;
+  }
+  return false;
+}
+
+const cliOnly = handleCli();
+if (cliOnly) app.exit(0);
+
+const gotLock = !cliOnly && app.requestSingleInstanceLock();
+if (cliOnly) {
+  // printed and exiting — nothing else to set up
+} else if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {

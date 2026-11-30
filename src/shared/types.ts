@@ -455,6 +455,9 @@ export interface SystemInfo {
   dbPath: string;
   logsDir: string;
   backupsDir: string;
+  /** How this copy is installed: 'arch-package' (/opt/mega-launcher), 'appimage', 'packaged' or 'development'. */
+  installKind: 'arch-package' | 'appimage' | 'packaged' | 'development';
+  executable: string;
   appVersion: string;
   electronVersion: string;
   home: string;

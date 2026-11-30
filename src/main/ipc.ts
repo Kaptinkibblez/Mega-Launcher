@@ -269,6 +269,14 @@ export function registerIpc(
     dbPath: db.file,
     logsDir: dirs.logs,
     backupsDir: db.backupsDir,
+    installKind: !app.isPackaged
+      ? 'development'
+      : process.env.APPIMAGE
+        ? 'appimage'
+        : process.execPath.startsWith('/opt/mega-launcher/')
+          ? 'arch-package'
+          : 'packaged',
+    executable: process.env.APPIMAGE ?? process.execPath,
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron ?? '',
     home: os.homedir(),

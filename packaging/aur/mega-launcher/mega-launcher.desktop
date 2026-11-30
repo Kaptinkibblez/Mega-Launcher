@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Mega Launcher
+GenericName=Paradox Mega-Campaign Launcher
+Comment=Launch, track and convert CK3 → EU4 → Vic3 → HOI4 mega-campaigns
+Exec=mega-launcher %U
+Icon=mega-launcher
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=paradox;ck3;eu4;victoria;hoi4;converter;campaign;
+StartupWMClass=mega-launcher
